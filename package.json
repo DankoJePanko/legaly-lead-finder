@@ -1,0 +1,12 @@
+{
+  "name": "legaly-lead-finder",
+  "version": "1.0.0",
+  "description": "Legaly Lead Finder - B2B prospekting a vyhledavani muralistu (Workflow s AI)",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}
