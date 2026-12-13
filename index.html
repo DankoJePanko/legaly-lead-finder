@@ -258,7 +258,7 @@
         <div class="field" style="max-width: 195px;">
           <label>Filtr hodnocení</label>
           <select id="minScoreSelect" onchange="onMinScoreChanged()">
-            <option value="6" selected>Jen kvalitní (6+/10)</option>
+            <option value="6" selected>Jen relevantní (6+/10)</option>
             <option value="8">Jen TOP leady (8+/10)</option>
             <option value="1">Všechna hodnocení (1–10)</option>
           </select>
@@ -287,7 +287,7 @@
 
     <div class="toolbar">
       <div class="chips" id="filterChips">
-        <button class="chip active" data-view="min6" onclick="setView('min6')">Kvalitní 6+ (0)</button>
+        <button class="chip active" data-view="min6" onclick="setView('min6')">Relevantní 6+ (0)</button>
         <button class="chip" data-view="min8" onclick="setView('min8')">TOP 8+ (0)</button>
         <button class="chip" data-view="all" onclick="setView('all')">Vše (0)</button>
         <button class="chip" data-view="registered" onclick="setView('registered')">📊 Sdílená tabulka (0)</button>
@@ -599,7 +599,7 @@
         const endNum = Math.min(pool.length, i + chunk.length);
         setProgress(true, Math.max(14, Math.round((Math.min(qualifiedAdded, wantedLimit) / wantedLimit) * 100)),
           `Ověřuji weby, ARES a hodnotím dávku (${i + 1}–${endNum}) pomocí Gemini...`,
-          `${qualifiedAdded} / ${wantedLimit} kvalitních`);
+          `${qualifiedAdded} / ${wantedLimit} relevantních`);
 
         try {
           const r = await fetch('/api/enrich-batch', {
@@ -623,7 +623,7 @@
         sortResultsDescending();
         render();
       }
-      setProgress(true, 100, `Hotovo — nalezeno ${qualifiedAdded} kvalitních leadů (celkem vyhodnoceno ${processed}).`, `${qualifiedAdded} kvalitních`);
+      setProgress(true, 100, `Hotovo — nalezeno ${qualifiedAdded} relevantních leadů (celkem vyhodnoceno ${processed}).`, `${qualifiedAdded} relevantních`);
     }
 
     function sortResultsDescending() {
@@ -740,7 +740,7 @@
       const cnt8    = results.filter(r => r.ok && r.ai && r.ai.icp_score >= 8).length;
 
       const labels = {
-        min6:       `Kvalitní 6+ (${cnt6})`,
+        min6:       `Relevantní 6+ (${cnt6})`,
         min8:       `TOP 8+ (${cnt8})`,
         all:        `Vše (${cntAll})`,
         registered: `📊 Sdílená tabulka (${registeredItems.length})`,
