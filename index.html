@@ -225,6 +225,163 @@
       margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--border);
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
     }
+
+    /* Header right group & Sync status pill */
+    .header-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .sync-pill-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12px; font-weight: 700; padding: 6px 12px; border-radius: 999px;
+      cursor: pointer; transition: all 0.15s; border: 1px solid var(--border);
+      background: var(--card); color: var(--muted);
+    }
+    .sync-pill-btn:hover { border-color: var(--blue); color: var(--text); }
+    .sync-pill-btn.connected {
+      background: rgba(34,197,94,0.12); color: #4ade80; border-color: rgba(34,197,94,0.35);
+    }
+    .sync-pill-btn.error {
+      background: rgba(245,158,11,0.14); color: #fbbf24; border-color: rgba(245,158,11,0.4);
+    }
+
+    /* Photo preview strip on lead cards & registered table */
+    .photo-row {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+      margin-bottom: 12px;
+    }
+    .photo-thumbs {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+    }
+    .photo-thumb {
+      width: 96px; height: 72px; padding: 0; border: 1px solid var(--border);
+      border-radius: 10px; overflow: hidden; background: var(--bg);
+      cursor: pointer; flex-shrink: 0; position: relative;
+      transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .photo-thumb:hover {
+      transform: scale(1.05); border-color: var(--accent);
+      box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+    }
+    .photo-thumb img {
+      width: 100%; height: 100%; object-fit: cover; display: block;
+    }
+    .btn-streetview {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 11px; border-radius: 8px; font-size: 12px; font-weight: 600;
+      background: rgba(56,189,248,0.1); color: #7dd3fc;
+      border: 1px solid rgba(56,189,248,0.28); text-decoration: none;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn-streetview:hover {
+      background: rgba(56,189,248,0.2); border-color: rgba(56,189,248,0.55);
+    }
+    .reg-thumb {
+      width: 48px; height: 36px; padding: 0; border: 1px solid var(--border);
+      border-radius: 6px; overflow: hidden; background: var(--bg);
+      cursor: pointer; display: inline-block; vertical-align: middle;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .reg-thumb:hover { transform: scale(1.08); border-color: var(--accent); }
+    .reg-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    /* Modals (Lightbox & Cloud Sync) */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 9500;
+      background: rgba(7, 10, 16, 0.88); backdrop-filter: blur(6px);
+      display: none; align-items: center; justify-content: center; padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+
+    /* Fullscreen Lightbox */
+    .lightbox-box {
+      position: relative; width: 100%; max-width: 1040px; max-height: 92vh;
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
+    }
+    .lightbox-stage {
+      position: relative; width: 100%; display: flex; align-items: center; justify-content: center;
+      min-height: 240px;
+    }
+    .lightbox-img {
+      max-width: 100%; max-height: 76vh; border-radius: 12px;
+      border: 1px solid var(--border); box-shadow: 0 20px 60px rgba(0,0,0,0.65);
+      background: var(--card); object-fit: contain;
+    }
+    .lightbox-close {
+      position: fixed; top: 18px; right: 22px; z-index: 9600;
+      width: 42px; height: 42px; border-radius: 999px;
+      border: 1px solid var(--border); background: rgba(23,27,35,0.92);
+      color: var(--text); font-size: 24px; line-height: 1; cursor: pointer;
+      display: grid; place-items: center;
+    }
+    .lightbox-close:hover { border-color: var(--accent); color: var(--accent); }
+    .lightbox-nav {
+      position: absolute; top: 50%; transform: translateY(-50%);
+      width: 44px; height: 44px; border-radius: 999px;
+      border: 1px solid var(--border); background: rgba(23,27,35,0.88);
+      color: var(--text); font-size: 22px; cursor: pointer;
+      display: grid; place-items: center; transition: border-color 0.15s, background 0.15s;
+    }
+    .lightbox-nav:hover { border-color: var(--accent); background: rgba(30,36,48,0.98); }
+    .lightbox-nav.prev { left: 10px; }
+    .lightbox-nav.next { right: 10px; }
+    .lightbox-bar {
+      width: 100%; display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 10px; padding: 10px 14px; border-radius: 10px;
+      background: rgba(23,27,35,0.92); border: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .lightbox-bar a { color: var(--blue); text-decoration: none; font-weight: 600; }
+    .lightbox-bar a:hover { text-decoration: underline; }
+
+    /* Cloud Sync Modal */
+    .sync-card {
+      width: 100%; max-width: 640px; max-height: 90vh; overflow-y: auto;
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 20px 22px; box-shadow: 0 24px 64px rgba(0,0,0,0.6);
+    }
+    .sync-head {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+      margin-bottom: 14px;
+    }
+    .sync-head h2 { font-size: 17px; font-weight: 800; }
+    .sync-head p { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+    .sync-close {
+      background: var(--card-2); border: 1px solid var(--border); color: var(--text);
+      width: 32px; height: 32px; border-radius: 8px; font-size: 18px; cursor: pointer;
+      display: grid; place-items: center; flex-shrink: 0;
+    }
+    .sync-close:hover { border-color: var(--accent); }
+    .sync-status-box {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+      padding: 11px 14px; font-size: 12.5px; margin-bottom: 14px;
+      display: flex; flex-direction: column; gap: 5px;
+    }
+    .sync-status-box a { color: var(--blue); text-decoration: none; font-weight: 600; }
+    .sync-status-box a:hover { text-decoration: underline; }
+    .sync-form-group { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .sync-form-group label {
+      font-size: 11px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;
+    }
+    .sync-form-group input {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 12px; font-size: 13px; outline: none; width: 100%;
+    }
+    .sync-form-group input:focus { border-color: var(--accent); }
+    .sync-actions {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; margin-bottom: 14px;
+    }
+    .sync-guide {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+      padding: 11px 14px; font-size: 12.5px;
+    }
+    .sync-guide summary {
+      cursor: pointer; font-weight: 700; color: var(--text); list-style: none;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .sync-guide summary::after { content: '▾'; color: var(--muted); }
+    .sync-guide[open] summary::after { content: '▴'; }
+    .sync-guide ol {
+      margin: 10px 0 12px 18px; color: #cbd5e1; display: grid; gap: 6px;
+    }
+    .sync-guide-note { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
   </style>
 </head>
 <body>
@@ -240,7 +397,10 @@
         </div>
       </div>
 
-      <div class="key-status" id="keyArea"></div>
+      <div class="header-right">
+        <button class="sync-pill-btn" id="headerSyncBtn" onclick="openSyncModal()" title="Synchronizace se sdílenou Google Sheets nebo Excel Online tabulkou">☁️ Připojit tabulku</button>
+        <div class="key-status" id="keyArea"></div>
+      </div>
     </header>
 
     <div class="search-card">
@@ -320,7 +480,8 @@
         <button class="chip" data-view="registered" onclick="setView('registered')">📊 Sdílená tabulka (0)</button>
         <button class="chip" data-view="dismissed" onclick="setView('dismissed')">Skryté zde (0)</button>
       </div>
-      <div style="display:flex; gap:8px;">
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a class="btn btn-ghost" href="/api/registered/xlsx" download="Zaevidovane_leady_Legaly.xlsx" title="Stáhnout zaevidované leady jako nativní Microsoft Excel (.xlsx)">📊 Stáhnout Excel (.xlsx)</a>
         <button class="btn btn-ghost" onclick="exportCsv()">Export aktuálních (.csv)</button>
         <button class="btn btn-ghost" onclick="clearResults()">Vymazat seznam</button>
       </div>
@@ -342,10 +503,75 @@
     </footer>
   </div>
 
+  <!-- Fullscreen Photo Lightbox Modal -->
+  <div class="modal-backdrop" id="lightboxModal" onclick="onLightboxBackdropClick(event)" role="dialog" aria-modal="true" aria-label="Náhled fotek">
+    <button type="button" class="lightbox-close" onclick="closeLightbox()" title="Zavřít (Esc)">&times;</button>
+    <div class="lightbox-box">
+      <div class="lightbox-stage">
+        <button type="button" class="lightbox-nav prev" id="lbPrevBtn" onclick="stepLightbox(-1)" title="Předchozí (←)">&#8249;</button>
+        <img id="lbImage" class="lightbox-img" src="" alt="Náhled fotky" />
+        <button type="button" class="lightbox-nav next" id="lbNextBtn" onclick="stepLightbox(1)" title="Další (→)">&#8250;</button>
+      </div>
+      <div class="lightbox-bar">
+        <div>
+          <strong id="lbTitle"></strong>
+          <span id="lbCounter" style="color:var(--muted); margin-left:8px;"></span>
+        </div>
+        <a id="lbOrigLink" href="#" target="_blank" rel="noopener noreferrer">↗ Otevřít originální URL</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cloud Spreadsheet Sync Modal -->
+  <div class="modal-backdrop" id="syncModal" onclick="onSyncBackdropClick(event)" role="dialog" aria-modal="true" aria-label="Synchronizace tabulky">
+    <div class="sync-card">
+      <div class="sync-head">
+        <div>
+          <h2>☁️ Sync Tabulka (Google Sheets / Excel Online)</h2>
+          <p>Automatická obousměrná synchronizace zaevidovaných leadů do cloudové tabulky.</p>
+        </div>
+        <button type="button" class="sync-close" onclick="closeSyncModal()" title="Zavřít (Esc)">&times;</button>
+      </div>
+
+      <div class="sync-status-box" id="syncStatusBox">
+        <div>Načítám stav synchronizace...</div>
+      </div>
+
+      <div class="sync-form-group">
+        <label for="syncWebhookInput">Webhook URL (Google Apps Script / Power Automate)</label>
+        <input type="url" id="syncWebhookInput" placeholder="https://script.google.com/macros/s/.../exec" />
+      </div>
+
+      <div class="sync-form-group">
+        <label for="syncSheetUrlInput">Odkaz na tabulku (volitelné — pro rychlé otevření)</label>
+        <input type="url" id="syncSheetUrlInput" placeholder="https://docs.google.com/spreadsheets/d/..." />
+      </div>
+
+      <div class="sync-actions">
+        <button type="button" class="btn btn-primary" id="btnSyncSave" style="padding:8px 14px; font-size:12.5px;" onclick="saveAndTestSheetSync()">Uložit &amp; Otestovat</button>
+        <button type="button" class="btn btn-ghost" id="btnSyncPush" onclick="pushAllToSheet()">⬆️ Odeslat vše do tabulky</button>
+        <button type="button" class="btn btn-ghost" id="btnSyncPull" onclick="pullFromSheet()">⬇️ Načíst z tabulky</button>
+      </div>
+
+      <details class="sync-guide">
+        <summary>Návod: Jak připojit Google Sheets za 60 sekund</summary>
+        <ol>
+          <li>Otevři svůj <strong>Google Sheet</strong> (novou nebo existující tabulku pro leady Legály).</li>
+          <li>V horním menu klikni na <strong>Rozšíření → Apps Script</strong> a smaž výchozí kód v <code>Code.gs</code>.</li>
+          <li>Klikni níže na <strong>Zkopírovat Google Apps Script</strong>, vlož kód do editoru a ulož (<code>Ctrl+S</code>).</li>
+          <li>Klikni na <strong>Nasadit → Nové nasazení → Webová aplikace</strong> (<em>Spustit jako: Já</em>, <em>Kdo má přístup: Kdokoli</em>), zkopíruj URL a vlož ji výše do pole <strong>Webhook URL</strong>.</li>
+        </ol>
+        <button type="button" class="btn btn-ghost" id="btnCopyAppsScript" onclick="copyAppsScript(this)">📋 Zkopírovat Google Apps Script</button>
+        <div class="sync-guide-note">Pro Microsoft Excel Online lze stejným způsobem vložit HTTP Trigger URL z Microsoft Power Automate.</div>
+      </details>
+    </div>
+  </div>
+
   <script>
     const DISMISSED_STORAGE_KEY = 'legaly_local_dismissed_v1';
     const REG_BACKUP_STORAGE_KEY = 'legaly_registered_backup_v1';
     const REG_REMOVED_STORAGE_KEY = 'legaly_registered_removed_v1';
+    const SHEET_SYNC_STORAGE_KEY = 'legaly_sheet_sync_v1';
 
     let currentMode = 'business';
     let currentView = 'min6';
@@ -358,6 +584,8 @@
     let isRemote = (window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1');
     let shareUrl = '';
     let toastTimer = null;
+    let sheetSyncStatus = { configured: false, provider: '', sheetUrl: '', hasWebhook: false, maskedUrl: '', lastSyncAt: '', lastSyncStatus: '', lastError: '', isEnvLocked: false };
+    let lightboxState = { open: false, title: '', images: [], ref: '', index: 0 };
 
     function showToast(msg, type = 'info') {
       const box = document.getElementById('toastBox');
@@ -464,6 +692,342 @@
       saveJsonArrayStorage(REG_REMOVED_STORAGE_KEY, unique);
     }
 
+    function loadLocalSheetSync() {
+      try {
+        const raw = localStorage.getItem(SHEET_SYNC_STORAGE_KEY);
+        const obj = raw ? JSON.parse(raw) : null;
+        if (obj && typeof obj === 'object') {
+          return {
+            webhookUrl: typeof obj.webhookUrl === 'string' ? obj.webhookUrl.trim() : '',
+            sheetUrl: typeof obj.sheetUrl === 'string' ? obj.sheetUrl.trim() : ''
+          };
+        }
+      } catch (e) {}
+      return { webhookUrl: '', sheetUrl: '' };
+    }
+
+    function saveLocalSheetSync(cfg) {
+      try {
+        const clean = {
+          webhookUrl: String(cfg?.webhookUrl || '').trim(),
+          sheetUrl: String(cfg?.sheetUrl || '').trim()
+        };
+        if (!clean.webhookUrl && !clean.sheetUrl) {
+          localStorage.removeItem(SHEET_SYNC_STORAGE_KEY);
+        } else {
+          localStorage.setItem(SHEET_SYNC_STORAGE_KEY, JSON.stringify(clean));
+        }
+      } catch (e) {}
+    }
+
+    function imgProxyUrl(url, ref) {
+      const clean = ensureHttpUrl(url);
+      if (!clean) return '';
+      return `/api/img-proxy?url=${encodeURIComponent(clean)}&ref=${encodeURIComponent(ref || '')}`;
+    }
+
+    function streetViewUrl(name, city) {
+      const q = ((name || '') + ' ' + (city || '')).trim();
+      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+    }
+
+    function onThumbError(imgEl) {
+      const btn = imgEl && imgEl.closest ? imgEl.closest('.photo-thumb') : null;
+      const strip = btn ? btn.parentElement : null;
+      if (btn) btn.remove();
+      else if (imgEl) imgEl.remove();
+      if (strip && strip.classList.contains('photo-thumbs') && strip.querySelectorAll('.photo-thumb').length === 0) {
+        strip.style.display = 'none';
+      }
+    }
+
+    function openLightbox(title, images, ref, startIdx = 0) {
+      const cleanImages = (Array.isArray(images) ? images : []).map(ensureHttpUrl).filter(Boolean);
+      if (!cleanImages.length) return;
+      lightboxState = {
+        open: true,
+        title: title || 'Náhled fotek',
+        images: cleanImages,
+        ref: ref || '',
+        index: Math.max(0, Math.min(startIdx, cleanImages.length - 1))
+      };
+      renderLightbox();
+      const modal = document.getElementById('lightboxModal');
+      if (modal) modal.classList.add('open');
+    }
+
+    function openLeadLightbox(idxInFiltered, imgIdx = 0) {
+      const filtered = getFilteredResults();
+      const r = filtered[idxInFiltered];
+      if (!r) return;
+      const imgs = (Array.isArray(r.scrape?.images) && r.scrape.images.length ? r.scrape.images : (Array.isArray(r.images) ? r.images : [])).slice(0, 4);
+      const ref = r.scrape?.finalUrl || r.lead?.website || '';
+      openLightbox(r.lead?.name || 'Náhled fotek', imgs, ref, imgIdx);
+    }
+
+    function openRegisteredLightbox(regIdx, imgIdx = 0) {
+      const r = registeredItems[regIdx];
+      if (!r || !Array.isArray(r.images) || !r.images.length) return;
+      openLightbox(r.name || 'Náhled fotek', r.images.slice(0, 4), r.website || '', imgIdx);
+    }
+
+    function renderLightbox() {
+      if (!lightboxState.open || !lightboxState.images.length) return;
+      const origUrl = lightboxState.images[lightboxState.index];
+      const imgEl = document.getElementById('lbImage');
+      const titleEl = document.getElementById('lbTitle');
+      const counterEl = document.getElementById('lbCounter');
+      const origLinkEl = document.getElementById('lbOrigLink');
+      const prevBtn = document.getElementById('lbPrevBtn');
+      const nextBtn = document.getElementById('lbNextBtn');
+
+      if (imgEl) {
+        imgEl.src = imgProxyUrl(origUrl, lightboxState.ref);
+        imgEl.alt = `${lightboxState.title} (${lightboxState.index + 1}/${lightboxState.images.length})`;
+      }
+      if (titleEl) titleEl.textContent = lightboxState.title;
+      if (counterEl) counterEl.textContent = `${lightboxState.index + 1} / ${lightboxState.images.length}`;
+      if (origLinkEl) origLinkEl.href = origUrl;
+      const multi = lightboxState.images.length > 1;
+      if (prevBtn) prevBtn.style.display = multi ? 'grid' : 'none';
+      if (nextBtn) nextBtn.style.display = multi ? 'grid' : 'none';
+    }
+
+    function stepLightbox(delta) {
+      if (!lightboxState.open || lightboxState.images.length <= 1) return;
+      const n = lightboxState.images.length;
+      lightboxState.index = (lightboxState.index + delta + n) % n;
+      renderLightbox();
+    }
+
+    function closeLightbox() {
+      lightboxState.open = false;
+      const modal = document.getElementById('lightboxModal');
+      if (modal) modal.classList.remove('open');
+      const imgEl = document.getElementById('lbImage');
+      if (imgEl) imgEl.src = '';
+    }
+
+    function onLightboxBackdropClick(e) {
+      if (e && e.target && e.target.id === 'lightboxModal') closeLightbox();
+    }
+
+    function updateSyncPill() {
+      const btn = document.getElementById('headerSyncBtn');
+      if (!btn) return;
+      btn.classList.remove('connected', 'error');
+      if (sheetSyncStatus.configured) {
+        if (sheetSyncStatus.lastError) {
+          btn.classList.add('error');
+          btn.textContent = '☁️ Sync: chyba';
+        } else {
+          btn.classList.add('connected');
+          btn.textContent = '☁️ Tabulka připojena';
+        }
+      } else {
+        btn.textContent = '☁️ Připojit tabulku';
+      }
+    }
+
+    function renderSyncStatusBox() {
+      const box = document.getElementById('syncStatusBox');
+      if (!box) return;
+      const st = sheetSyncStatus || {};
+      const sheetLink = ensureHttpUrl(st.sheetUrl || loadLocalSheetSync().sheetUrl);
+      const badge = st.configured
+        ? (st.lastError
+            ? '<span class="tag t-warn">⚠️ Připojeno (poslední sync s chybou)</span>'
+            : '<span class="tag t-high">● Připojeno</span>')
+        : '<span class="tag t-src">Nepřipojeno</span>';
+      const lockedBadge = st.isEnvLocked ? ' <span class="tag t-place">Řízeno serverem (ENV)</span>' : '';
+
+      let html = `<div><strong>Stav:</strong> ${badge}${lockedBadge}</div>`;
+      if (st.maskedUrl) {
+        html += `<div style="color:var(--muted);"><strong>Webhook:</strong> <code>${esc(st.maskedUrl)}</code></div>`;
+      }
+      if (st.lastSyncAt) {
+        html += `<div style="color:var(--muted);"><strong>Poslední synchronizace:</strong> ${esc(st.lastSyncAt)}${st.lastSyncStatus ? ` (${esc(st.lastSyncStatus)})` : ''}</div>`;
+      }
+      if (st.lastError) {
+        html += `<div style="color:#fca5a5;"><strong>Poslední chyba:</strong> ${esc(st.lastError)}</div>`;
+      }
+      if (sheetLink) {
+        html += `<div><a href="${esc(sheetLink)}" target="_blank" rel="noopener noreferrer">↗ Otevřít připojenou tabulku</a></div>`;
+      }
+      box.innerHTML = html;
+
+      const whInput = document.getElementById('syncWebhookInput');
+      const shInput = document.getElementById('syncSheetUrlInput');
+      const saveBtn = document.getElementById('btnSyncSave');
+      const pushBtn = document.getElementById('btnSyncPush');
+      const pullBtn = document.getElementById('btnSyncPull');
+      if (whInput) whInput.disabled = Boolean(st.isEnvLocked);
+      if (shInput) shInput.disabled = Boolean(st.isEnvLocked);
+      if (saveBtn) saveBtn.disabled = Boolean(st.isEnvLocked);
+      if (pushBtn) pushBtn.disabled = !st.configured;
+      if (pullBtn) pullBtn.disabled = !st.configured;
+    }
+
+    async function refreshSheetSyncStatus(autoRestoreFromLocal = false) {
+      try {
+        const st = await fetchJson('/api/sheet-sync/status', { cache: 'no-store' }, 15000);
+        if (st && st.ok) {
+          sheetSyncStatus = st;
+          const localSync = loadLocalSheetSync();
+          if (autoRestoreFromLocal && !st.configured && !st.isEnvLocked && localSync.webhookUrl) {
+            try {
+              const restored = await fetchJson('/api/sheet-sync/config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ webhookUrl: localSync.webhookUrl, sheetUrl: localSync.sheetUrl || '' })
+              }, 15000);
+              if (restored && restored.ok) {
+                const st2 = await fetchJson('/api/sheet-sync/status', { cache: 'no-store' }, 15000);
+                if (st2 && st2.ok) sheetSyncStatus = st2;
+              }
+            } catch (e) {}
+          }
+        }
+      } catch (e) {}
+      updateSyncPill();
+      renderSyncStatusBox();
+    }
+
+    async function openSyncModal() {
+      const modal = document.getElementById('syncModal');
+      if (modal) modal.classList.add('open');
+      const localSync = loadLocalSheetSync();
+      const whInput = document.getElementById('syncWebhookInput');
+      const shInput = document.getElementById('syncSheetUrlInput');
+      if (whInput && !whInput.value && localSync.webhookUrl) whInput.value = localSync.webhookUrl;
+      if (shInput && !shInput.value) shInput.value = sheetSyncStatus.sheetUrl || localSync.sheetUrl || '';
+      renderSyncStatusBox();
+      await refreshSheetSyncStatus(false);
+      if (shInput && !shInput.value && sheetSyncStatus.sheetUrl) shInput.value = sheetSyncStatus.sheetUrl;
+    }
+
+    function closeSyncModal() {
+      const modal = document.getElementById('syncModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function onSyncBackdropClick(e) {
+      if (e && e.target && e.target.id === 'syncModal') closeSyncModal();
+    }
+
+    async function saveAndTestSheetSync() {
+      const whInput = document.getElementById('syncWebhookInput');
+      const shInput = document.getElementById('syncSheetUrlInput');
+      const btn = document.getElementById('btnSyncSave');
+      const webhookUrl = (whInput?.value || '').trim();
+      const sheetUrl = (shInput?.value || '').trim();
+
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetchJson('/api/sheet-sync/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ webhookUrl, sheetUrl, test: Boolean(webhookUrl) })
+        }, 20000);
+        if (!res.ok) {
+          showToast(res.error || 'Nepodařilo se uložit nastavení synchronizace.', 'warn');
+          return;
+        }
+        saveLocalSheetSync({ webhookUrl, sheetUrl });
+        await refreshSheetSyncStatus(false);
+        if (!webhookUrl) {
+          showToast('Synchronizace s cloudovou tabulkou byla odpojena.', 'info');
+        } else if (res.testOk === false || res.testError) {
+          showToast(`Nastavení uloženo, ale test spojení hlásí: ${res.testError || 'chyba spojení'}`, 'warn');
+        } else {
+          showToast('✓ Cloudová tabulka byla připojena a otestována.', 'success');
+        }
+      } catch (e) {
+        showToast('Chyba při ukládání synchronizace: ' + e.message, 'warn');
+      } finally {
+        if (btn) btn.disabled = Boolean(sheetSyncStatus.isEnvLocked);
+      }
+    }
+
+    async function pushAllToSheet() {
+      const btn = document.getElementById('btnSyncPush');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetchJson('/api/sheet-sync/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        }, 25000);
+        await refreshSheetSyncStatus(false);
+        if (!res.ok) {
+          showToast(res.error || 'Odeslání do tabulky se nezdařilo.', 'warn');
+          return;
+        }
+        showToast(`✓ Odesláno do cloudové tabulky (${res.count ?? registeredItems.length} záznamů).`, 'success');
+      } catch (e) {
+        showToast('Chyba při odesílání do tabulky: ' + e.message, 'warn');
+        await refreshSheetSyncStatus(false);
+      } finally {
+        if (btn) btn.disabled = !sheetSyncStatus.configured;
+      }
+    }
+
+    async function pullFromSheet() {
+      const btn = document.getElementById('btnSyncPull');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetchJson('/api/sheet-sync/pull', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ removedKeys: loadRemovedRegKeys() })
+        }, 25000);
+        await refreshSheetSyncStatus(false);
+        if (!res.ok) {
+          showToast(res.error || 'Načtení z tabulky se nezdařilo.', 'warn');
+          return;
+        }
+        if (Array.isArray(res.items)) {
+          registeredItems = res.items;
+          saveLocalRegBackup(registeredItems);
+          render();
+        }
+        showToast(`✓ Načteno z tabulky (nových: ${res.importedCount ?? 0}, celkem: ${res.count ?? registeredItems.length}).`, 'success');
+      } catch (e) {
+        showToast('Chyba při načítání z tabulky: ' + e.message, 'warn');
+        await refreshSheetSyncStatus(false);
+      } finally {
+        if (btn) btn.disabled = !sheetSyncStatus.configured;
+      }
+    }
+
+    async function copyAppsScript(btn) {
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetchJson('/api/sheet-sync/script', { cache: 'no-store' }, 15000);
+        if (!res.ok || !res.appsScript) {
+          showToast(res.error || 'Nepodařilo se načíst Google Apps Script.', 'warn');
+          return;
+        }
+        const ok = await copyToClipboard(res.appsScript, btn, 'Apps Script zkopírován ✓');
+        if (ok) showToast('Google Apps Script zkopírován do schránky — vlož ho do Rozšíření → Apps Script.', 'success');
+      } catch (e) {
+        showToast('Chyba při načítání skriptu: ' + e.message, 'warn');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (lightboxState.open) {
+        if (e.key === 'Escape') { closeLightbox(); return; }
+        if (e.key === 'ArrowLeft') { e.preventDefault(); stepLightbox(-1); return; }
+        if (e.key === 'ArrowRight') { e.preventDefault(); stepLightbox(1); return; }
+      } else if (e.key === 'Escape') {
+        const syncModal = document.getElementById('syncModal');
+        if (syncModal && syncModal.classList.contains('open')) closeSyncModal();
+      }
+    });
+
     function normalizeNameJs(name) {
       return String(name || '')
         .toLowerCase()
@@ -560,6 +1124,7 @@
       const removedKeys = loadRemovedRegKeys();
       const removedSet = new Set(removedKeys);
       const localBackup = loadLocalRegBackup().filter(b => b && b.key && !removedSet.has(b.key));
+      const localSync = loadLocalSheetSync();
 
       const missingOnServer = localBackup.filter(b => !serverItems.some(s =>
         (b.key && s.key === b.key) ||
@@ -568,12 +1133,18 @@
         (b.socialKey && s.socialKey && s.socialKey === b.socialKey)
       ));
 
-      if (missingOnServer.length > 0) {
+      if (missingOnServer.length > 0 || localSync.webhookUrl) {
         try {
           const syncRes = await fetchJson('/api/registered', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'sync', items: localBackup, removedKeys })
+            body: JSON.stringify({
+              action: 'sync',
+              items: localBackup,
+              removedKeys,
+              webhookUrl: localSync.webhookUrl || undefined,
+              sheetUrl: localSync.sheetUrl || undefined
+            })
           }, 20000);
           if (syncRes.ok && Array.isArray(syncRes.items)) {
             registeredItems = syncRes.items;
@@ -581,9 +1152,11 @@
             return;
           }
         } catch (e) {
-          // Fallback: merge locally until server supports/completes sync
-          registeredItems = [...serverItems, ...missingOnServer];
-          return;
+          if (missingOnServer.length > 0) {
+            // Fallback: merge locally until server supports/completes sync
+            registeredItems = [...serverItems, ...missingOnServer];
+            return;
+          }
         }
       }
 
@@ -615,6 +1188,7 @@
       } catch (e) {
         // Keep local backup in registeredItems until server finishes waking up
       }
+      refreshSheetSyncStatus(true);
       render();
     }
 
@@ -719,6 +1293,7 @@
     async function refreshRegistered() {
       try {
         await syncRegisteredWithServer();
+        await refreshSheetSyncStatus(true);
       } catch (e) {
         showToast(e.message, 'warn');
       }
@@ -1085,11 +1660,13 @@
           <div class="sheet-bar">
             <div style="font-size:13px;">
               <strong>Sdílená tabulka týmu Legály (${registeredItems.length})</strong>
-              <span style="color:var(--muted); margin-left:8px;">Soubor <code style="color:#cbd5e1">Zaevidovane_leady_Legaly.csv</code> se automaticky synchronizuje a zálohuje v prohlížeči.</span>
+              <span style="color:var(--muted); margin-left:8px;">Export do nativního Microsoft Excelu (.xlsx), CSV nebo živý sync s Google Sheets / Excel Online.</span>
             </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <a class="btn btn-primary" style="padding:7px 14px; font-size:12.5px;" href="/api/registered/excel" download="Zaevidovane_leady_Legaly.csv">📥 Stáhnout Excel (.csv)</a>
-              <button class="btn btn-ghost" onclick="copySharedTsv(this)">📋 Kopírovat pro Google Sheets / Excel</button>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <a class="btn btn-primary" style="padding:7px 14px; font-size:12.5px;" href="/api/registered/xlsx" download="Zaevidovane_leady_Legaly.xlsx">📊 Stáhnout Excel (.xlsx)</a>
+              <button class="btn btn-ghost" onclick="openSyncModal()">☁️ Sync Tabulka (Excel / Sheets)</button>
+              <a class="btn btn-ghost" href="/api/registered/excel" download="Zaevidovane_leady_Legaly.csv">📥 Stáhnout CSV</a>
+              <button class="btn btn-ghost" onclick="copySharedTsv(this)">📋 Kopírovat (TSV)</button>
             </div>
           </div>`;
 
@@ -1098,14 +1675,21 @@
           return;
         }
 
-        const rowsHtml = registeredItems.map(r => {
+        const rowsHtml = registeredItems.map((r, regIdx) => {
           const webUrl = ensureHttpUrl(r.website);
           const igUrl = ensureHttpUrl(r.instagram);
           const fbUrl = ensureHttpUrl(r.facebook);
           const justUrl = ensureHttpUrl(r.justiceUrl);
+          const regImgs = Array.isArray(r.images) ? r.images.map(ensureHttpUrl).filter(Boolean) : [];
+          const regThumbHtml = regImgs.length
+            ? `<button type="button" class="reg-thumb" onclick="openRegisteredLightbox(${regIdx}, 0)" title="Zvětšit náhled (${regImgs.length} foto)">
+                 <img src="${esc(imgProxyUrl(regImgs[0], r.website || ''))}" alt="${esc(r.name)}" loading="lazy" onerror="this.parentElement.remove()" />
+               </button>`
+            : '<span style="color:var(--muted);">—</span>';
           return `
           <tr>
             <td style="white-space:nowrap; color:var(--muted);">${esc(r.savedAt)}</td>
+            <td style="width:62px;">${regThumbHtml}</td>
             <td><strong>${esc(r.name)}</strong><br/><span style="color:var(--muted); font-size:11px;">${esc(r.typ)} · ${esc(r.city)}</span></td>
             <td><strong>${esc(r.icp_score)}/10</strong><br/><span style="color:var(--muted); font-size:11px;">${esc(r.placement)}</span></td>
             <td style="max-width:240px;">${r.interior_eval ? `<div><strong>Int:</strong> ${esc(r.interior_eval)}</div>` : ''}${r.exterior_eval ? `<div><strong>Ext:</strong> ${esc(r.exterior_eval)}</div>` : ''}</td>
@@ -1127,7 +1711,7 @@
             <table class="sheet">
               <thead>
                 <tr>
-                  <th>Datum</th><th>Název</th><th>Skóre &amp; umístění</th><th>Interiér / Exteriér</th>
+                  <th>Datum</th><th>Foto</th><th>Název</th><th>Skóre &amp; umístění</th><th>Interiér / Exteriér</th>
                   <th>Kontakty</th><th>Odkazy</th><th>ARES</th><th>Návrh e-mailu</th><th>Akce</th>
                 </tr>
               </thead>
@@ -1206,6 +1790,16 @@
         const sec = (typeof r.durationMs === 'number' && !isNaN(r.durationMs))
           ? (r.durationMs / 1000)
           : ((typeof r.elapsedSec === 'number' && !isNaN(r.elapsedSec)) ? r.elapsedSec : null);
+        const leadImages = (Array.isArray(sc.images) && sc.images.length ? sc.images : (Array.isArray(r.images) ? r.images : []))
+          .map(ensureHttpUrl).filter(Boolean).slice(0, 4);
+        const imgRef = sc.finalUrl || ld.website || '';
+        const svLink = streetViewUrl(ld.name, ld.city);
+        const thumbsHtml = leadImages.length
+          ? `<div class="photo-thumbs">${leadImages.map((imgUrl, imgIdx) => `
+              <button type="button" class="photo-thumb" onclick="openLeadLightbox(${idx}, ${imgIdx})" title="Zvětšit fotku ${imgIdx + 1}/${leadImages.length}">
+                <img src="${esc(imgProxyUrl(imgUrl, imgRef))}" alt="${esc(ld.name || 'Foto')} (${imgIdx + 1})" loading="lazy" onerror="onThumbError(this)" />
+              </button>`).join('')}</div>`
+          : '';
 
         return `
           <div class="lead">
@@ -1229,6 +1823,11 @@
                 </div>
                 <div class="score" style="color:${sCol}">${s}/10${sec !== null ? `<small>${sec.toFixed(1)}s</small>` : ''}</div>
               </div>
+            </div>
+
+            <div class="photo-row">
+              ${thumbsHtml}
+              <a class="btn-streetview" href="${esc(svLink)}" target="_blank" rel="noopener noreferrer" title="Otevřít fasádu a fotky místa v Google Maps / Street View">📷 Fotky / Street View</a>
             </div>
 
             ${(ai.interior_eval || ai.exterior_eval) ? `

@@ -1,6 +1,9 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const dns = require('dns');
+const net = require('net');
+const zlib = require('zlib');
 
 const PORT = parseInt(process.env.PORT || '8765', 10);
 const APP_DIR = __dirname;
@@ -17,6 +20,11 @@ const ENV_PATH = fs.existsSync(path.join(DATA_DIR, '.env'))
   : path.join(APP_DIR, '.env');
 const REG_JSON_PATH = path.join(DATA_DIR, 'registered_leads.json');
 const REG_CSV_PATH = path.join(DATA_DIR, 'Zaevidovane_leady_Legaly.csv');
+const SHEET_SYNC_PATH = path.join(DATA_DIR, 'sheet_sync.json');
+
+const ENV_SHEET_SYNC_URL = (process.env.SHEET_SYNC_URL || '').trim();
+const ENV_SHEET_SYNC_SECRET = (process.env.SHEET_SYNC_SECRET || '').trim();
+const ENV_SHEET_URL = (process.env.SHEET_URL || '').trim();
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB cap
 
@@ -235,6 +243,30 @@ function getLegalFormInfo(code, companyName) {
   return { label, isPublic };
 }
 
+const HTML_ENTITY_MAP = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  hellip: '…',
+  ndash: '–',
+  mdash: '—',
+  laquo: '«',
+  raquo: '»',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  bdquo: '„',
+  bull: '•',
+  middot: '·',
+  copy: '©',
+  reg: '®',
+  euro: '€'
+};
+
 function decodeHtml(s) {
   return String(s || '')
     .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
@@ -243,15 +275,10 @@ function decodeHtml(s) {
     .replace(/&#(\d+);/g, (_, dec) => {
       try { return String.fromCodePoint(parseInt(dec, 10)); } catch { return ''; }
     })
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&ndash;/g, '–')
-    .replace(/&mdash;/g, '—');
+    .replace(/&([a-zA-Z]+);/g, (full, name) => {
+      const mapped = HTML_ENTITY_MAP[name.toLowerCase()];
+      return mapped !== undefined ? mapped : full;
+    });
 }
 
 function stripTags(html) {
@@ -367,12 +394,38 @@ function csvCell(v) {
   return '"' + String(v == null ? '' : v).replace(/\r?\n/g, ' ').replace(/"/g, '""') + '"';
 }
 
+function normalizeImageList(rawImages, fallbackPhoto) {
+  const arr = [];
+  if (Array.isArray(rawImages)) {
+    arr.push(...rawImages);
+  } else if (typeof rawImages === 'string' && rawImages.trim()) {
+    arr.push(...rawImages.split(/[\s,;|]+/));
+  }
+  if (fallbackPhoto) arr.push(fallbackPhoto);
+  const out = [];
+  const seen = new Set();
+  for (const item of arr) {
+    const u = ensureHttpUrl(item);
+    if (!u || seen.has(u)) continue;
+    seen.add(u);
+    out.push(u);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
+function getLeadPrimaryPhoto(r) {
+  if (!r || typeof r !== 'object') return '';
+  if (Array.isArray(r.images) && r.images.length) return String(r.images[0] || '');
+  return String(r.photo || r.foto || '');
+}
+
 function buildExcelCsvBuffer(items) {
   const header = [
     'Datum zaevidovani', 'Nazev', 'Typ', 'Segment', 'Mesto', 'Adresa', 'Zdroje',
     'Skore (/10)', 'Kategorie', 'Umisteni', 'Interier', 'Exterier',
     'E-maily', 'Telefony', 'Web', 'Instagram', 'Facebook', 'Firmy.cz',
-    'ICO', 'ARES firma', 'Pravni forma', 'Justice.cz', 'Google Maps',
+    'ICO', 'ARES firma', 'Pravni forma', 'Justice.cz', 'Google Maps', 'Foto',
     'Predmet e-mailu', 'Navrh e-mailu', 'Otvirak hovoru / DM'
   ].map(csvCell).join(';');
 
@@ -382,11 +435,874 @@ function buildExcelCsvBuffer(items) {
       r.savedAt, r.name, r.typ, r.segment, r.city, r.address, r.sources,
       r.icp_score, r.fit_category, r.placement, r.interior_eval, r.exterior_eval,
       r.emails, r.phones, r.website, r.instagram, r.facebook, r.firmyczUrl,
-      r.ico, r.aresCompany, r.legalForm, r.justiceUrl, r.googleMapsUrl,
+      r.ico, r.aresCompany, r.legalForm, r.justiceUrl, r.googleMapsUrl, getLeadPrimaryPhoto(r),
       r.emailSubject, r.emailBody, r.callOpener
     ].map(csvCell).join(';'));
   }
   return Buffer.from('\uFEFF' + lines.join('\r\n'), 'utf8');
+}
+
+// --- Zero-Dependency Native Microsoft Excel (.xlsx) OOXML Generator ---
+const CRC32_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let j = 0; j < 8; j++) {
+      c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32Buffer(buf) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  }
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+function buildZipBuffer(entries) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8');
+    const rawBuf = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(String(entry.data), 'utf8');
+    const crc = crc32Buffer(rawBuf);
+    const compressed = zlib.deflateRawSync(rawBuf);
+
+    const localHdr = Buffer.alloc(30);
+    localHdr.writeUInt32LE(0x04034b50, 0);
+    localHdr.writeUInt16LE(20, 4); // version needed
+    localHdr.writeUInt16LE(0x0800, 6); // UTF-8 flag
+    localHdr.writeUInt16LE(8, 8); // deflate
+    localHdr.writeUInt16LE(0x0000, 10); // mod time
+    localHdr.writeUInt16LE(0x5821, 12); // mod date
+    localHdr.writeUInt32LE(crc, 14);
+    localHdr.writeUInt32LE(compressed.length, 18);
+    localHdr.writeUInt32LE(rawBuf.length, 22);
+    localHdr.writeUInt16LE(nameBuf.length, 26);
+    localHdr.writeUInt16LE(0, 28); // extra len
+
+    localParts.push(localHdr, nameBuf, compressed);
+
+    const centralHdr = Buffer.alloc(46);
+    centralHdr.writeUInt32LE(0x02014b50, 0);
+    centralHdr.writeUInt16LE(20, 4); // version made by
+    centralHdr.writeUInt16LE(20, 6); // version needed
+    centralHdr.writeUInt16LE(0x0800, 8); // UTF-8 flag
+    centralHdr.writeUInt16LE(8, 10); // deflate
+    centralHdr.writeUInt16LE(0x0000, 12); // mod time
+    centralHdr.writeUInt16LE(0x5821, 14); // mod date
+    centralHdr.writeUInt32LE(crc, 16);
+    centralHdr.writeUInt32LE(compressed.length, 20);
+    centralHdr.writeUInt32LE(rawBuf.length, 24);
+    centralHdr.writeUInt16LE(nameBuf.length, 28);
+    centralHdr.writeUInt16LE(0, 30); // extra len
+    centralHdr.writeUInt16LE(0, 32); // comment len
+    centralHdr.writeUInt16LE(0, 34); // disk number start
+    centralHdr.writeUInt16LE(0, 36); // internal attrs
+    centralHdr.writeUInt32LE(0, 38); // external attrs
+    centralHdr.writeUInt32LE(offset, 42); // relative offset of local header
+
+    centralParts.push(centralHdr, nameBuf);
+    offset += localHdr.length + nameBuf.length + compressed.length;
+  }
+
+  const centralBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, centralBuf, eocd]);
+}
+
+function escapeXml(val) {
+  return String(val == null ? '' : val)
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function colIndexToLetters(idx) {
+  let n = idx + 1;
+  let out = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+const XLSX_COLUMNS = [
+  { header: 'Datum zaevidování', width: 18, get: r => r.savedAt },
+  { header: 'Název', width: 28, get: r => r.name },
+  { header: 'Typ', width: 18, get: r => r.typ },
+  { header: 'Segment', width: 14, get: r => r.segment },
+  { header: 'Město', width: 16, get: r => r.city },
+  { header: 'Adresa', width: 28, get: r => r.address },
+  { header: 'Zdroje', width: 20, get: r => r.sources },
+  { header: 'Skóre (/10)', width: 12, numeric: true, get: r => r.icp_score },
+  { header: 'Kategorie', width: 18, get: r => r.fit_category },
+  { header: 'Umístění', width: 20, get: r => r.placement },
+  { header: 'Interiér', width: 34, get: r => r.interior_eval },
+  { header: 'Exteriér', width: 34, get: r => r.exterior_eval },
+  { header: 'E-maily', width: 28, get: r => r.emails },
+  { header: 'Telefony', width: 20, get: r => r.phones },
+  { header: 'Web', width: 30, get: r => r.website },
+  { header: 'Instagram', width: 30, get: r => r.instagram },
+  { header: 'Facebook', width: 30, get: r => r.facebook },
+  { header: 'Firmy.cz', width: 28, get: r => r.firmyczUrl },
+  { header: 'IČO', width: 12, get: r => r.ico },
+  { header: 'ARES firma', width: 28, get: r => r.aresCompany },
+  { header: 'Právní forma', width: 18, get: r => r.legalForm },
+  { header: 'Justice.cz', width: 28, get: r => r.justiceUrl },
+  { header: 'Google Maps', width: 30, get: r => r.googleMapsUrl },
+  { header: 'Foto', width: 34, get: r => getLeadPrimaryPhoto(r) },
+  { header: 'Předmět e-mailu', width: 32, get: r => r.emailSubject },
+  { header: 'Návrh e-mailu', width: 46, get: r => r.emailBody },
+  { header: 'Otvírák hovoru / DM', width: 38, get: r => r.callOpener }
+];
+
+function buildRegisteredXlsxBuffer(items) {
+  const colsXml = XLSX_COLUMNS.map((c, i) =>
+    `<col min="${i + 1}" max="${i + 1}" width="${c.width}" customWidth="1"/>`
+  ).join('');
+
+  const headerCells = XLSX_COLUMNS.map((c, i) => {
+    const ref = `${colIndexToLetters(i)}1`;
+    return `<c r="${ref}" s="1" t="inlineStr"><is><t>${escapeXml(c.header)}</t></is></c>`;
+  }).join('');
+
+  const rowsXml = [`<row r="1" ht="26" customHeight="1">${headerCells}</row>`];
+
+  for (let rIdx = 0; rIdx < items.length; rIdx++) {
+    const item = items[rIdx] || {};
+    const excelRow = rIdx + 2;
+    const cells = XLSX_COLUMNS.map((c, cIdx) => {
+      const ref = `${colIndexToLetters(cIdx)}${excelRow}`;
+      const raw = c.get(item);
+      if (c.numeric) {
+        const num = Number(raw);
+        if (Number.isFinite(num)) {
+          return `<c r="${ref}" s="2"><v>${num}</v></c>`;
+        }
+      }
+      const str = String(raw == null ? '' : raw);
+      if (!str) return `<c r="${ref}" s="0" t="inlineStr"><is><t></t></is></c>`;
+      return `<c r="${ref}" s="0" t="inlineStr"><is><t xml:space="preserve">${escapeXml(str)}</t></is></c>`;
+    }).join('');
+    rowsXml.push(`<row r="${excelRow}">${cells}</row>`);
+  }
+
+  const lastCol = colIndexToLetters(XLSX_COLUMNS.length - 1);
+  const lastRow = Math.max(1, items.length + 1);
+
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`;
+
+  const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+  const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Zaevidované leady" sheetId="1" r:id="rId1"/>
+  </sheets>
+</workbook>`;
+
+  const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="2">
+    <font><sz val="11"/><color rgb="FF1E293B"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="3">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/><bgColor indexed="64"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="thin"><color rgb="FFCBD5E1"/></top>
+      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="3">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1">
+      <alignment horizontal="center" vertical="top"/>
+    </xf>
+  </cellXfs>
+</styleSheet>`;
+
+  const sheet1Xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <dimension ref="A1:${lastCol}${lastRow}"/>
+  <sheetViews>
+    <sheetView workbookViewId="0">
+      <pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>
+    </sheetView>
+  </sheetViews>
+  <sheetFormatPr defaultRowHeight="18"/>
+  <cols>${colsXml}</cols>
+  <sheetData>${rowsXml.join('')}</sheetData>
+</worksheet>`;
+
+  return buildZipBuffer([
+    { name: '[Content_Types].xml', data: contentTypesXml },
+    { name: '_rels/.rels', data: relsXml },
+    { name: 'xl/workbook.xml', data: workbookXml },
+    { name: 'xl/_rels/workbook.xml.rels', data: workbookRelsXml },
+    { name: 'xl/styles.xml', data: stylesXml },
+    { name: 'xl/worksheets/sheet1.xml', data: sheet1Xml }
+  ]);
+}
+
+// --- SSRF Protection & Image Proxy ---
+function isPrivateOrReservedIpv4(ip) {
+  const parts = String(ip).split('.').map(n => parseInt(n, 10));
+  if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b, c] = parts;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true; // multicast / reserved
+  return false;
+}
+
+function isPrivateOrReservedIp(rawIp) {
+  const ip = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  if (!ip) return true;
+  if (net.isIPv4(ip)) return isPrivateOrReservedIpv4(ip);
+  if (net.isIPv6(ip)) {
+    if (ip === '::' || ip === '::1') return true;
+    // IPv4-mapped IPv6 ::ffff:a.b.c.d or ::ffff:xxxx:yyyy
+    if (ip.startsWith('::ffff:')) {
+      const tail = ip.slice(7);
+      if (net.isIPv4(tail)) return isPrivateOrReservedIpv4(tail);
+      const hexParts = tail.split(':');
+      if (hexParts.length === 2) {
+        const hi = parseInt(hexParts[0], 16);
+        const lo = parseInt(hexParts[1], 16);
+        if (Number.isFinite(hi) && Number.isFinite(lo)) {
+          const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+          return isPrivateOrReservedIpv4(v4);
+        }
+      }
+      return true;
+    }
+    if (/^(fc|fd)/i.test(ip)) return true; // fc00::/7 ULA
+    if (/^fe[89ab]/i.test(ip)) return true; // fe80::/10 link-local
+    if (/^ff/i.test(ip)) return true; // multicast
+    if (/^0{1,4}:0{1,4}:0{1,4}:0{1,4}:0{1,4}:ffff:/i.test(ip)) return true;
+    return false;
+  }
+  return true;
+}
+
+async function validatePublicHttpUrl(rawUrl) {
+  let u;
+  try {
+    u = new URL(String(rawUrl || '').trim());
+  } catch {
+    return { ok: false, status: 400, error: 'invalid_url' };
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    return { ok: false, status: 400, error: 'unsupported_protocol' };
+  }
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    return { ok: false, status: 403, error: 'blocked_host' };
+  }
+  if (net.isIP(host)) {
+    if (isPrivateOrReservedIp(host)) {
+      return { ok: false, status: 403, error: 'blocked_private_ip' };
+    }
+    return { ok: true, url: u };
+  }
+  try {
+    const records = await dns.promises.lookup(host, { all: true, verbatim: true });
+    if (!Array.isArray(records) || records.length === 0) {
+      return { ok: false, status: 400, error: 'dns_failed' };
+    }
+    for (const rec of records) {
+      if (isPrivateOrReservedIp(rec.address)) {
+        return { ok: false, status: 403, error: 'blocked_private_ip' };
+      }
+    }
+    return { ok: true, url: u };
+  } catch {
+    return { ok: false, status: 400, error: 'dns_failed' };
+  }
+}
+
+async function handleImageProxy(req, res, parsedUrl) {
+  const rawTarget = parsedUrl.searchParams.get('url') || '';
+  const rawRef = parsedUrl.searchParams.get('ref') || '';
+  if (!rawTarget) {
+    sendJson(res, { ok: false, error: 'Missing url parameter' }, 400);
+    return;
+  }
+
+  let refHeader = '';
+  if (rawRef) {
+    try {
+      const ru = new URL(rawRef);
+      if (ru.protocol === 'http:' || ru.protocol === 'https:') refHeader = ru.toString();
+    } catch {}
+  }
+
+  const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+  const deadline = Date.now() + 6000;
+  let currentUrl = rawTarget;
+
+  for (let hop = 0; hop <= 4; hop++) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 200) {
+      sendJson(res, { ok: false, error: 'timeout' }, 504);
+      return;
+    }
+
+    const check = await validatePublicHttpUrl(currentUrl);
+    if (!check.ok) {
+      sendJson(res, { ok: false, error: check.error }, check.status);
+      return;
+    }
+
+    const referer = refHeader || `${check.url.origin}/`;
+    let resp;
+    try {
+      resp = await fetch(check.url.toString(), {
+        method: 'GET',
+        headers: {
+          'User-Agent': UA,
+          'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          'Accept-Language': 'cs-CZ,cs;q=0.9,en;q=0.8',
+          'Referer': referer
+        },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(remaining)
+      });
+    } catch (e) {
+      sendJson(res, { ok: false, error: e.message || 'fetch_failed' }, 502);
+      return;
+    }
+
+    if (resp.status >= 300 && resp.status < 400 && resp.headers.get('location')) {
+      if (hop === 4) {
+        sendJson(res, { ok: false, error: 'too_many_redirects' }, 502);
+        return;
+      }
+      try {
+        currentUrl = new URL(resp.headers.get('location'), check.url).toString();
+      } catch {
+        sendJson(res, { ok: false, error: 'invalid_redirect' }, 502);
+        return;
+      }
+      continue;
+    }
+
+    if (!resp.ok) {
+      sendJson(res, { ok: false, error: `upstream_http_${resp.status}` }, resp.status === 404 ? 404 : 502);
+      return;
+    }
+
+    const rawCt = (resp.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+    if (!rawCt.startsWith('image/') || rawCt === 'image/svg+xml') {
+      sendJson(res, { ok: false, error: 'unsupported_image_type' }, 415);
+      return;
+    }
+
+    const contentLen = parseInt(resp.headers.get('content-length') || '0', 10);
+    if (contentLen > MAX_IMAGE_BYTES) {
+      sendJson(res, { ok: false, error: 'image_too_large' }, 413);
+      return;
+    }
+
+    try {
+      const chunks = [];
+      let total = 0;
+      if (resp.body && typeof resp.body.getReader === 'function') {
+        const reader = resp.body.getReader();
+        while (true) {
+          if (Date.now() > deadline) {
+            try { await reader.cancel(); } catch {}
+            sendJson(res, { ok: false, error: 'timeout' }, 504);
+            return;
+          }
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > MAX_IMAGE_BYTES) {
+            try { await reader.cancel(); } catch {}
+            sendJson(res, { ok: false, error: 'image_too_large' }, 413);
+            return;
+          }
+          chunks.push(Buffer.from(value));
+        }
+      } else {
+        const ab = await resp.arrayBuffer();
+        if (ab.byteLength > MAX_IMAGE_BYTES) {
+          sendJson(res, { ok: false, error: 'image_too_large' }, 413);
+          return;
+        }
+        chunks.push(Buffer.from(ab));
+      }
+
+      const body = Buffer.concat(chunks);
+      res.writeHead(200, {
+        'Content-Type': rawCt,
+        'Cache-Control': 'public, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Length': body.length
+      });
+      res.end(body);
+      return;
+    } catch (e) {
+      sendJson(res, { ok: false, error: e.message || 'read_error' }, 502);
+      return;
+    }
+  }
+}
+
+// --- Universal Cloud Spreadsheet Sync (Google Sheets Apps Script & Excel Power Automate) ---
+const sheetSyncState = {
+  lastSyncAt: null,
+  lastSyncStatus: 'idle',
+  lastError: null
+};
+
+function detectSheetProvider(url, explicitProvider) {
+  const exp = String(explicitProvider || '').trim().toLowerCase();
+  if (exp === 'google_sheets' || exp === 'excel_power_automate' || exp === 'webhook') return exp;
+  const s = String(url || '').toLowerCase();
+  if (/script\.google(?:usercontent)?\.com/i.test(s)) return 'google_sheets';
+  if (/(logic\.azure\.com|powerautomate|flow\.microsoft\.com|powerplatform\.com)/i.test(s)) return 'excel_power_automate';
+  return s ? 'webhook' : 'google_sheets';
+}
+
+function maskWebhookUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    const p = u.pathname || '';
+    if (p.length <= 22) return `${u.origin}${p}`;
+    return `${u.origin}${p.slice(0, 14)}…${p.slice(-6)}`;
+  } catch {
+    return s.length > 28 ? `${s.slice(0, 18)}…${s.slice(-6)}` : s;
+  }
+}
+
+function loadSheetSyncConfig() {
+  let fileCfg = {};
+  try {
+    if (fs.existsSync(SHEET_SYNC_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(SHEET_SYNC_PATH, 'utf8'));
+      if (parsed && typeof parsed === 'object') fileCfg = parsed;
+    }
+  } catch (e) {
+    console.error('[sheetSync] Failed reading sheet_sync.json:', e.message);
+  }
+
+  const isEnvLocked = Boolean(ENV_SHEET_SYNC_URL);
+  const webhookUrl = isEnvLocked ? ENV_SHEET_SYNC_URL : String(fileCfg.webhookUrl || '').trim();
+  const sheetUrl = (ENV_SHEET_URL || String(fileCfg.sheetUrl || '')).trim();
+  const secret = (ENV_SHEET_SYNC_SECRET || String(fileCfg.secret || '')).trim();
+  const provider = detectSheetProvider(webhookUrl, fileCfg.provider);
+
+  return {
+    webhookUrl,
+    sheetUrl,
+    secret,
+    provider,
+    isEnvLocked,
+    updatedAt: fileCfg.updatedAt || null
+  };
+}
+
+function saveSheetSyncConfig({ webhookUrl, sheetUrl, provider, secret }) {
+  const data = {
+    webhookUrl: String(webhookUrl || '').trim(),
+    sheetUrl: String(sheetUrl || '').trim(),
+    provider: detectSheetProvider(webhookUrl, provider),
+    secret: String(secret || '').trim(),
+    updatedAt: formatPragueTimestamp()
+  };
+  atomicWriteFile(SHEET_SYNC_PATH, Buffer.from(JSON.stringify(data, null, 2), 'utf8'));
+  return data;
+}
+
+function validateWebhookUrl(rawUrl, isRemote) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return { ok: true, url: '' };
+  let u;
+  try {
+    u = new URL(s);
+  } catch {
+    return { ok: false, error: 'Neplatný formát Webhook URL.' };
+  }
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  if (isRemote) {
+    if (u.protocol !== 'https:') {
+      return { ok: false, error: 'Webhook URL musí používat HTTPS (https://...).' };
+    }
+    if (isLocalHost || (net.isIP(host) && isPrivateOrReservedIp(host))) {
+      return { ok: false, error: 'Webhook URL nemůže směřovat na lokální ani privátní adresu.' };
+    }
+    return { ok: true, url: u.toString() };
+  }
+  if (u.protocol === 'https:') {
+    return { ok: true, url: u.toString() };
+  }
+  if (u.protocol === 'http:' && isLocalHost) {
+    return { ok: true, url: u.toString() };
+  }
+  return { ok: false, error: 'Webhook URL musí používat HTTPS (https://...).' };
+}
+
+function getSheetSyncStatusPayload() {
+  const cfg = loadSheetSyncConfig();
+  return {
+    ok: true,
+    configured: Boolean(cfg.webhookUrl),
+    provider: cfg.provider,
+    sheetUrl: cfg.sheetUrl,
+    hasWebhook: Boolean(cfg.webhookUrl),
+    maskedUrl: maskWebhookUrl(cfg.webhookUrl),
+    lastSyncAt: sheetSyncState.lastSyncAt,
+    lastSyncStatus: sheetSyncState.lastSyncStatus,
+    lastError: sheetSyncState.lastError,
+    isEnvLocked: cfg.isEnvLocked
+  };
+}
+
+async function pushToSheetWebhook(action, payloadData = {}, cfgOverride = null) {
+  const cfg = cfgOverride || loadSheetSyncConfig();
+  if (!cfg.webhookUrl) {
+    return { ok: false, status: 0, error: 'Webhook URL není nakonfigurována.' };
+  }
+
+  const bodyObj = { action, ...payloadData };
+  if (cfg.secret) bodyObj.secret = cfg.secret;
+
+  try {
+    // Google Apps Script returns 302 after POST; fetch('follow') follows 302 as GET per Fetch spec
+    const resp = await fetch(cfg.webhookUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Accept': 'application/json, text/plain, */*',
+        'User-Agent': 'LegalyLeadFinder/4.2'
+      },
+      body: JSON.stringify(bodyObj),
+      redirect: 'follow',
+      signal: AbortSignal.timeout(10000)
+    });
+
+    const text = await resp.text().catch(() => '');
+    let parsed = null;
+    try { parsed = text ? JSON.parse(text) : null; } catch {}
+
+    if (!resp.ok || (parsed && parsed.ok === false)) {
+      const errMsg = (parsed && parsed.error) || `Webhook HTTP ${resp.status}`;
+      sheetSyncState.lastSyncAt = formatPragueTimestamp();
+      sheetSyncState.lastSyncStatus = 'error';
+      sheetSyncState.lastError = errMsg;
+      return { ok: false, status: resp.status, data: parsed, error: errMsg };
+    }
+
+    sheetSyncState.lastSyncAt = formatPragueTimestamp();
+    sheetSyncState.lastSyncStatus = 'ok';
+    sheetSyncState.lastError = null;
+    return { ok: true, status: resp.status, data: parsed, error: null };
+  } catch (e) {
+    const errMsg = e.message || 'Chyba spojení s webhookem';
+    sheetSyncState.lastSyncAt = formatPragueTimestamp();
+    sheetSyncState.lastSyncStatus = 'error';
+    sheetSyncState.lastError = errMsg;
+    return { ok: false, status: 0, data: null, error: errMsg };
+  }
+}
+
+async function pullFromSheetWebhook(cfgOverride = null) {
+  const cfg = cfgOverride || loadSheetSyncConfig();
+  if (!cfg.webhookUrl) {
+    return { ok: false, status: 0, items: [], error: 'Webhook URL není nakonfigurována.' };
+  }
+
+  try {
+    const u = new URL(cfg.webhookUrl);
+    u.searchParams.set('action', 'list');
+    if (cfg.secret) u.searchParams.set('secret', cfg.secret);
+
+    const resp = await fetch(u.toString(), {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json, text/plain, */*',
+        'User-Agent': 'LegalyLeadFinder/4.2'
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(10000)
+    });
+
+    const text = await resp.text().catch(() => '');
+    let parsed = null;
+    try { parsed = text ? JSON.parse(text) : null; } catch {}
+
+    if (!resp.ok || (parsed && parsed.ok === false)) {
+      const errMsg = (parsed && parsed.error) || `Webhook HTTP ${resp.status}`;
+      sheetSyncState.lastSyncAt = formatPragueTimestamp();
+      sheetSyncState.lastSyncStatus = 'error';
+      sheetSyncState.lastError = errMsg;
+      return { ok: false, status: resp.status, items: [], error: errMsg };
+    }
+
+    const items = Array.isArray(parsed)
+      ? parsed
+      : (Array.isArray(parsed?.items) ? parsed.items : []);
+
+    sheetSyncState.lastSyncAt = formatPragueTimestamp();
+    sheetSyncState.lastSyncStatus = 'ok';
+    sheetSyncState.lastError = null;
+    return { ok: true, status: resp.status, items, error: null };
+  } catch (e) {
+    const errMsg = e.message || 'Chyba spojení s webhookem';
+    sheetSyncState.lastSyncAt = formatPragueTimestamp();
+    sheetSyncState.lastSyncStatus = 'error';
+    sheetSyncState.lastError = errMsg;
+    return { ok: false, status: 0, items: [], error: errMsg };
+  }
+}
+
+function buildGoogleAppsScriptCode() {
+  return `// Legaly Lead Finder — Google Sheets Live Sync (Code.gs)
+// Postup: Google Sheet -> Rozšíření -> Apps Script -> vložit tento kód -> Nasadit -> Nové nasazení -> Webová aplikace (Spustit jako: Já, Přístup: Kdokoli)
+
+const SHEET_NAME = 'Zaevidované leady';
+const SHARED_SECRET = ''; // Volitelné: musí se shodovat s SHEET_SYNC_SECRET na serveru
+
+const COLUMNS = [
+  { key: 'savedAt', label: 'Datum zaevidování' },
+  { key: 'name', label: 'Název' },
+  { key: 'typ', label: 'Typ' },
+  { key: 'segment', label: 'Segment' },
+  { key: 'city', label: 'Město' },
+  { key: 'address', label: 'Adresa' },
+  { key: 'sources', label: 'Zdroje' },
+  { key: 'icp_score', label: 'Skóre (/10)' },
+  { key: 'fit_category', label: 'Kategorie' },
+  { key: 'placement', label: 'Umístění' },
+  { key: 'interior_eval', label: 'Interiér' },
+  { key: 'exterior_eval', label: 'Exteriér' },
+  { key: 'emails', label: 'E-maily' },
+  { key: 'phones', label: 'Telefony' },
+  { key: 'website', label: 'Web' },
+  { key: 'instagram', label: 'Instagram' },
+  { key: 'facebook', label: 'Facebook' },
+  { key: 'firmyczUrl', label: 'Firmy.cz' },
+  { key: 'ico', label: 'IČO' },
+  { key: 'aresCompany', label: 'ARES firma' },
+  { key: 'legalForm', label: 'Právní forma' },
+  { key: 'justiceUrl', label: 'Justice.cz' },
+  { key: 'googleMapsUrl', label: 'Google Maps' },
+  { key: 'photo', label: 'Foto' },
+  { key: 'emailSubject', label: 'Předmět e-mailu' },
+  { key: 'emailBody', label: 'Návrh e-mailu' },
+  { key: 'callOpener', label: 'Otvírák hovoru / DM' },
+  { key: 'key', label: 'Interní klíč' }
+];
+
+function getOrCreateSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_NAME);
+  if (!sh) sh = ss.insertSheet(SHEET_NAME);
+  if (sh.getLastRow() === 0) {
+    const headers = COLUMNS.map(function(c) { return c.label; });
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sh.getRange(1, 1, 1, headers.length)
+      .setBackground('#1E293B')
+      .setFontColor('#FFFFFF')
+      .setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function itemToRow_(item) {
+  const rec = item || {};
+  const photo = (Array.isArray(rec.images) && rec.images[0]) ? rec.images[0] : (rec.photo || '');
+  return COLUMNS.map(function(c) {
+    if (c.key === 'photo') return String(photo || '');
+    const v = rec[c.key];
+    return v == null ? '' : v;
+  });
+}
+
+function rowToItem_(row) {
+  const obj = {};
+  for (let i = 0; i < COLUMNS.length; i++) {
+    const k = COLUMNS[i].key;
+    const v = row[i];
+    if (k === 'photo') {
+      obj.images = v ? [String(v)] : [];
+      obj.photo = String(v || '');
+    } else if (k === 'icp_score') {
+      obj[k] = Number(v) || 0;
+    } else {
+      obj[k] = v == null ? '' : String(v);
+    }
+  }
+  return obj;
+}
+
+function jsonOut_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function checkSecret_(incoming) {
+  if (!SHARED_SECRET) return true;
+  return String(incoming || '') === SHARED_SECRET;
+}
+
+function doGet(e) {
+  try {
+    const secret = e && e.parameter ? e.parameter.secret : '';
+    if (!checkSecret_(secret)) return jsonOut_({ ok: false, error: 'Unauthorized' });
+    const sh = getOrCreateSheet_();
+    const lastRow = sh.getLastRow();
+    const items = [];
+    if (lastRow > 1) {
+      const vals = sh.getRange(2, 1, lastRow - 1, COLUMNS.length).getValues();
+      for (let i = 0; i < vals.length; i++) {
+        if (!vals[i][1]) continue;
+        items.push(rowToItem_(vals[i]));
+      }
+    }
+    return jsonOut_({ ok: true, count: items.length, items: items });
+  } catch (err) {
+    return jsonOut_({ ok: false, error: String(err) });
+  }
+}
+
+function doPost(e) {
+  try {
+    const body = JSON.parse((e && e.postData && e.postData.contents) ? e.postData.contents : '{}');
+    if (!checkSecret_(body.secret)) return jsonOut_({ ok: false, error: 'Unauthorized' });
+    const action = String(body.action || 'upsert');
+    const sh = getOrCreateSheet_();
+
+    if (action === 'ping') {
+      return jsonOut_({ ok: true, pong: true, rows: Math.max(0, sh.getLastRow() - 1) });
+    }
+
+    if (action === 'replace_all') {
+      const items = Array.isArray(body.items) ? body.items : [];
+      const lastRow = sh.getLastRow();
+      if (lastRow > 1) sh.getRange(2, 1, lastRow - 1, COLUMNS.length).clearContent();
+      if (items.length > 0) {
+        const rows = items.map(itemToRow_);
+        sh.getRange(2, 1, rows.length, COLUMNS.length).setValues(rows);
+      }
+      return jsonOut_({ ok: true, action: 'replace_all', count: items.length });
+    }
+
+    if (action === 'upsert' && body.item) {
+      const newRow = itemToRow_(body.item);
+      const targetKey = String(body.item.key || '').trim().toLowerCase();
+      const targetName = String(body.item.name || '').trim().toLowerCase();
+      const lastRow = sh.getLastRow();
+      if (lastRow > 1) {
+        const vals = sh.getRange(2, 1, lastRow - 1, COLUMNS.length).getValues();
+        const keyCol = COLUMNS.length - 1;
+        for (let i = 0; i < vals.length; i++) {
+          const rk = String(vals[i][keyCol] || '').trim().toLowerCase();
+          const rn = String(vals[i][1] || '').trim().toLowerCase();
+          if ((targetKey && rk === targetKey) || (targetName && rn === targetName)) {
+            sh.getRange(i + 2, 1, 1, COLUMNS.length).setValues([newRow]);
+            return jsonOut_({ ok: true, action: 'upsert', updatedRow: i + 2 });
+          }
+        }
+      }
+      sh.insertRowAfter(1);
+      sh.getRange(2, 1, 1, COLUMNS.length).setValues([newRow]);
+      return jsonOut_({ ok: true, action: 'upsert', insertedRow: 2 });
+    }
+
+    if (action === 'delete') {
+      const targetKey = String(body.key || '').trim().toLowerCase();
+      const targetName = String(body.name || '').trim().toLowerCase();
+      const lastRow = sh.getLastRow();
+      let deleted = 0;
+      if (lastRow > 1) {
+        const vals = sh.getRange(2, 1, lastRow - 1, COLUMNS.length).getValues();
+        const keyCol = COLUMNS.length - 1;
+        for (let i = vals.length - 1; i >= 0; i--) {
+          const rk = String(vals[i][keyCol] || '').trim().toLowerCase();
+          const rn = String(vals[i][1] || '').trim().toLowerCase();
+          if ((targetKey && rk === targetKey) || (targetName && rn === targetName)) {
+            sh.deleteRow(i + 2);
+            deleted++;
+          }
+        }
+      }
+      return jsonOut_({ ok: true, action: 'delete', deleted: deleted });
+    }
+
+    return jsonOut_({ ok: false, error: 'Unknown action: ' + action });
+  } catch (err) {
+    return jsonOut_({ ok: false, error: String(err) });
+  }
+}
+`;
 }
 
 function atomicWriteFile(targetPath, data) {
@@ -1240,6 +2156,192 @@ function extractCleanEmails(rawHtml, visibleText) {
   };
 }
 
+const NON_PHOTO_URL_RE = /(?:^data:image|^javascript:|^blob:|\.svg(?:[?#]|$)|\.ico(?:[?#]|$)|(?:^|[\/_\-.?&])(?:1x1|pixel|logo|icon|favicon|avatar|badge|sprite|spinner|loader|cookie|gravatar|analytics|flag|arrow|placeholder|blank|spacer|transparent|captcha|recaptcha)(?:[\/_\-.?&#]|$)|maps\.gstatic|facebook\.com\/tr|doubleclick|googlesyndication|googletagmanager)/i;
+
+function isLikelyPhotoUrl(urlStr) {
+  if (!urlStr) return false;
+  let u;
+  try {
+    u = new URL(urlStr);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+  const full = u.toString();
+  if (NON_PHOTO_URL_RE.test(full)) return false;
+  return true;
+}
+
+function getCanonicalImageKey(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    u.hash = '';
+    const pathLower = u.pathname.toLowerCase();
+    if (/\.(jpe?g|png|webp|avif|gif)$/i.test(pathLower)) {
+      return `${u.origin.toLowerCase()}${u.pathname}`;
+    }
+    return `${u.origin.toLowerCase()}${u.pathname}${u.search}`;
+  } catch {
+    return String(urlStr || '').toLowerCase();
+  }
+}
+
+function parseBestSrcsetUrl(srcset) {
+  const raw = String(srcset || '').trim();
+  if (!raw) return '';
+  let bestUrl = '';
+  let bestScore = -1;
+  for (const part of raw.split(',')) {
+    const tokens = part.trim().split(/\s+/).filter(Boolean);
+    if (!tokens.length) continue;
+    const candUrl = tokens[0];
+    const desc = tokens[1] || '';
+    let score = 1;
+    const wm = desc.match(/^(\d+)w$/i);
+    const xm = desc.match(/^(\d+(?:\.\d+)?)x$/i);
+    if (wm) score = parseInt(wm[1], 10);
+    else if (xm) score = Math.round(parseFloat(xm[1]) * 600);
+    if (score > bestScore) {
+      bestScore = score;
+      bestUrl = candUrl;
+    }
+  }
+  return bestUrl;
+}
+
+function extractImagesFromHtml(html, baseUrl, maxCount = 4, existing = []) {
+  const out = [];
+  const seen = new Set();
+
+  const tryAdd = (rawUrl) => {
+    if (out.length >= maxCount) return;
+    const cleaned = decodeHtml(String(rawUrl || '')).trim().replace(/^["']|["']$/g, '');
+    if (!cleaned || /^(data:|javascript:|blob:|mailto:|tel:|#)/i.test(cleaned)) return;
+    let resolved;
+    try {
+      resolved = new URL(cleaned, baseUrl);
+      resolved.hash = '';
+    } catch {
+      return;
+    }
+    const str = resolved.toString();
+    if (!isLikelyPhotoUrl(str)) return;
+    const canon = getCanonicalImageKey(str);
+    if (seen.has(canon)) return;
+    seen.add(canon);
+    out.push(str);
+  };
+
+  for (const prev of (existing || [])) {
+    tryAdd(prev);
+  }
+  if (out.length >= maxCount || !html) return out;
+
+  // Priority 1a: og:image & twitter:image meta tags
+  for (const m of String(html).matchAll(/<meta\b[^>]*>/gi)) {
+    if (out.length >= maxCount) break;
+    const tag = m[0];
+    const propMatch = tag.match(/(?:property|name)=["']([^"']+)["']/i);
+    if (!propMatch) continue;
+    const prop = propMatch[1].toLowerCase().trim();
+    if (prop === 'og:image' || prop === 'og:image:secure_url' || prop === 'og:image:url' || prop === 'twitter:image' || prop === 'twitter:image:src') {
+      const contentMatch = tag.match(/content=["']([^"']+)["']/i);
+      if (contentMatch && contentMatch[1]) tryAdd(contentMatch[1]);
+    }
+  }
+
+  // Priority 1b: JSON-LD image fields (string, array, or ImageObject.url)
+  const collectJsonLdImages = (node) => {
+    if (!node || out.length >= maxCount) return;
+    if (Array.isArray(node)) {
+      for (const el of node) collectJsonLdImages(el);
+      return;
+    }
+    if (typeof node !== 'object') return;
+    const imgField = node.image || node.photo || node.photos;
+    if (imgField) {
+      const imgs = Array.isArray(imgField) ? imgField : [imgField];
+      for (const im of imgs) {
+        if (typeof im === 'string') tryAdd(im);
+        else if (im && typeof im === 'object') {
+          if (typeof im.url === 'string') tryAdd(im.url);
+          else if (typeof im.contentUrl === 'string') tryAdd(im.contentUrl);
+        }
+      }
+    }
+    if (Array.isArray(node['@graph'])) collectJsonLdImages(node['@graph']);
+  };
+
+  for (const m of String(html).matchAll(/<script[^>]*ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    if (out.length >= maxCount) break;
+    try {
+      collectJsonLdImages(JSON.parse(m[1].trim()));
+    } catch {}
+  }
+
+  // Priority 2: <img> tags from page HTML
+  for (const m of String(html).matchAll(/<img\b[^>]*>/gi)) {
+    if (out.length >= maxCount) break;
+    const tag = m[0];
+
+    const wMatch = tag.match(/\bwidth=["']?(\d+)(?:px)?["']?/i);
+    const hMatch = tag.match(/\bheight=["']?(\d+)(?:px)?["']?/i);
+    if (wMatch && parseInt(wMatch[1], 10) > 0 && parseInt(wMatch[1], 10) < 120) continue;
+    if (hMatch && parseInt(hMatch[1], 10) > 0 && parseInt(hMatch[1], 10) < 120) continue;
+
+    const classIdMatch = tag.match(/\b(?:class|id)=["']([^"']+)["']/i);
+    if (classIdMatch && /\b(logo|favicon|icon|avatar|badge|sprite|spinner|loader|cookie|flag)\b/i.test(classIdMatch[1])) continue;
+
+    const getAttr = (attrName) => {
+      const re = new RegExp(`\\b${attrName}=["']([^"']+)["']`, 'i');
+      const am = tag.match(re);
+      return am ? decodeHtml(am[1]).trim() : '';
+    };
+
+    const candidates = [
+      getAttr('data-src'),
+      getAttr('data-lazy-src'),
+      getAttr('data-original'),
+      parseBestSrcsetUrl(getAttr('data-srcset')),
+      parseBestSrcsetUrl(getAttr('srcset')),
+      getAttr('src')
+    ].filter(Boolean);
+
+    for (const c of candidates) {
+      const before = out.length;
+      tryAdd(c);
+      if (out.length > before) break;
+    }
+  }
+
+  return out;
+}
+
+function discoverGalleryUrl(homeHtml, baseUrl) {
+  let baseHost = '';
+  try { baseHost = new URL(baseUrl).hostname.replace(/^www\./, ''); } catch { return ''; }
+
+  const galleryPathRe = /\/(galerie|fotogalerie|interier|interiery|prostory|prostor|portfolio|realizace|gallery)\b/i;
+  const galleryLabelRe = /\b(galerie|fotogalerie|interiér|interier|prostory|portfolio|realizace|gallery|fotky)\b/i;
+
+  for (const m of String(homeHtml || '').matchAll(/<a[^>]+href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    const href = decodeHtml(m[1]).trim();
+    const label = stripTags(m[2]);
+    if (!galleryPathRe.test(href) && !galleryLabelRe.test(label)) continue;
+    try {
+      const resolved = new URL(href, baseUrl);
+      if (resolved.hostname.replace(/^www\./, '') !== baseHost) continue;
+      if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') continue;
+      resolved.hash = '';
+      const str = resolved.toString();
+      if (str === baseUrl) continue;
+      if (/\.(pdf|jpg|jpeg|png|svg|webp|zip|doc|docx)$/i.test(resolved.pathname)) continue;
+      return str;
+    } catch {}
+  }
+  return '';
+}
+
 function discoverContactUrls(homeHtml, baseUrl) {
   const out = [];
   const seen = new Set();
@@ -1290,6 +2392,7 @@ async function scrapeWebsite(lead) {
     phones: [],
     instagram: normIg,
     facebook: normFb,
+    images: [],
     title: '',
     textSnippet: lead.snippet || '',
     error: null
@@ -1363,6 +2466,18 @@ async function scrapeWebsite(lead) {
         lead.snippet
       ].filter(Boolean);
       res.textSnippet = Array.from(new Set(snippetParts)).join(' | ').slice(0, 1600);
+
+      // Extract up to 4 real space/portfolio photos from homepage (+ at most 1 gallery subpage if < 3 found)
+      res.images = extractImagesFromHtml(home.html, home.finalUrl, 4);
+      if (res.images.length < 3) {
+        const galleryUrl = discoverGalleryUrl(home.html, home.finalUrl);
+        if (galleryUrl) {
+          const gResp = await safeFetchText(galleryUrl, 3500);
+          if (gResp.ok && gResp.html) {
+            res.images = extractImagesFromHtml(gResp.html, gResp.finalUrl || galleryUrl, 4, res.images);
+          }
+        }
+      }
     } else {
       res.error = home.error || `HTTP ${home.status}`;
     }
@@ -1392,6 +2507,10 @@ async function scrapeWebsite(lead) {
           }
           if (!res.phones.length) {
             res.phones = extractCleanPhones('', bioTxt);
+          }
+          if (!res.images.length) {
+            const ogImg = extractMetaContent(sResp.html, 'og:image');
+            if (ogImg) res.images = extractImagesFromHtml(`<meta property="og:image" content="${ogImg}">`, socialTarget, 4);
           }
         }
       }
@@ -1850,7 +2969,7 @@ async function enrichBatch(rawLeads) {
     };
 
     const scrape = suspicious
-      ? { scraped: false, finalUrl: '', ico: null, emails: [], directEmails: [], genericEmails: [], phones: [], instagram: '', facebook: '', title: '', textSnippet: '', error: 'sanitized_input' }
+      ? { scraped: false, finalUrl: '', ico: null, emails: [], directEmails: [], genericEmails: [], phones: [], instagram: '', facebook: '', images: [], title: '', textSnippet: '', error: 'sanitized_input' }
       : await scrapeWebsite(baseLead);
 
     const ares = suspicious
@@ -2095,6 +3214,7 @@ function buildRegisteredRecordFromInput(rawRec, fallbackSavedAt) {
     legalForm: String(rawRec.legalForm || ''),
     justiceUrl: String(rawRec.justiceUrl || ''),
     googleMapsUrl: String(rawRec.googleMapsUrl || ''),
+    images: normalizeImageList(rawRec.images, rawRec.photo || rawRec.foto),
     emailSubject: String(rawRec.emailSubject || ''),
     emailBody: String(rawRec.emailBody || ''),
     callOpener: String(rawRec.callOpener || '')
@@ -2194,6 +3314,163 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === 'GET' && urlPath === '/api/img-proxy') {
+      await handleImageProxy(req, res, parsedUrl);
+      return;
+    }
+
+    if (req.method === 'GET' && urlPath === '/api/sheet-sync/status') {
+      sendJson(res, getSheetSyncStatusPayload());
+      return;
+    }
+
+    if (req.method === 'GET' && urlPath === '/api/sheet-sync/script') {
+      sendJson(res, { ok: true, appsScript: buildGoogleAppsScriptCode() });
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/sheet-sync/config') {
+      const payload = await readJsonBody(req);
+      const currentCfg = loadSheetSyncConfig();
+      const rawWebhook = payload.webhookUrl !== undefined ? String(payload.webhookUrl || '').trim() : currentCfg.webhookUrl;
+      const rawSheetUrl = payload.sheetUrl !== undefined ? String(payload.sheetUrl || '').trim() : currentCfg.sheetUrl;
+      const rawProvider = payload.provider !== undefined ? String(payload.provider || '').trim() : currentCfg.provider;
+      const rawSecret = payload.secret !== undefined ? String(payload.secret || '').trim() : currentCfg.secret;
+
+      if (currentCfg.isEnvLocked && payload.webhookUrl !== undefined && rawWebhook !== currentCfg.webhookUrl) {
+        sendJson(res, { ok: false, error: 'Webhook URL je uzamčena proměnnou prostředí SHEET_SYNC_URL na serveru.' }, 403);
+        return;
+      }
+
+      if (rawWebhook === '') {
+        saveSheetSyncConfig({ webhookUrl: '', sheetUrl: '', provider: 'google_sheets', secret: '' });
+        sheetSyncState.lastSyncStatus = 'idle';
+        sheetSyncState.lastError = null;
+        sendJson(res, getSheetSyncStatusPayload());
+        return;
+      }
+
+      const vHook = validateWebhookUrl(rawWebhook, isRemote);
+      if (!vHook.ok) {
+        sendJson(res, { ok: false, error: vHook.error }, 400);
+        return;
+      }
+
+      let cleanSheetUrl = '';
+      if (rawSheetUrl) {
+        cleanSheetUrl = ensureHttpUrl(rawSheetUrl);
+        if (!cleanSheetUrl) {
+          sendJson(res, { ok: false, error: 'Neplatný odkaz na tabulku (sheetUrl).' }, 400);
+          return;
+        }
+      }
+
+      const saved = saveSheetSyncConfig({
+        webhookUrl: vHook.url,
+        sheetUrl: cleanSheetUrl,
+        provider: rawProvider,
+        secret: rawSecret
+      });
+
+      let testResult = null;
+      if (payload.test) {
+        const pullTry = await pullFromSheetWebhook({ ...saved, isEnvLocked: currentCfg.isEnvLocked });
+        if (pullTry.ok) {
+          testResult = { ok: true, mode: 'get', remoteCount: pullTry.items.length };
+        } else {
+          const pingTry = await pushToSheetWebhook('ping', {}, { ...saved, isEnvLocked: currentCfg.isEnvLocked });
+          testResult = pingTry.ok
+            ? { ok: true, mode: 'post_ping', status: pingTry.status }
+            : { ok: false, error: pingTry.error || pullTry.error };
+        }
+      }
+
+      sendJson(res, { ...getSheetSyncStatusPayload(), testResult });
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/sheet-sync/push') {
+      const cfg = loadSheetSyncConfig();
+      if (!cfg.webhookUrl) {
+        sendJson(res, { ok: false, error: 'Nejprve nastavte Webhook URL pro synchronizaci tabulky.' }, 400);
+        return;
+      }
+      const items = loadRegisteredLeads();
+      const pushRes = await pushToSheetWebhook('replace_all', { items }, cfg);
+      sendJson(res, {
+        ok: pushRes.ok,
+        count: items.length,
+        status: pushRes.status,
+        error: pushRes.error || null,
+        lastSyncAt: sheetSyncState.lastSyncAt
+      }, pushRes.ok ? 200 : 502);
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/sheet-sync/pull') {
+      const payload = await readJsonBody(req);
+      const cfg = loadSheetSyncConfig();
+      if (!cfg.webhookUrl) {
+        sendJson(res, { ok: false, error: 'Nejprve nastavte Webhook URL pro synchronizaci tabulky.' }, 400);
+        return;
+      }
+      const pullRes = await pullFromSheetWebhook(cfg);
+      if (!pullRes.ok) {
+        sendJson(res, { ok: false, error: pullRes.error || 'Nepodařilo se načíst data z tabulky.' }, 502);
+        return;
+      }
+
+      const reg = loadRegisteredLeads();
+      const removedArr = Array.isArray(payload.removedKeys) ? payload.removedKeys : [];
+      const removedSet = new Set();
+      for (const rk of removedArr) {
+        const s = String(rk || '').trim();
+        if (s) {
+          removedSet.add(s);
+          const ns = normalizeLeadName(s);
+          if (ns) removedSet.add(ns);
+        }
+      }
+
+      const nowTs = formatPragueTimestamp();
+      let importedCount = 0;
+      for (const rawInc of pullRes.items) {
+        if (!rawInc || typeof rawInc !== 'object') continue;
+        const built = buildRegisteredRecordFromInput(rawInc, nowTs);
+        if (!built) continue;
+        if (removedSet.has(built.key) || (rawInc.key && removedSet.has(String(rawInc.key)))) continue;
+        if (findMatchingRegistered(built.key, built.ico, built.domainKey, built.socialKey, reg)) continue;
+        reg.push(built);
+        importedCount++;
+      }
+
+      if (importedCount > 0) {
+        reg.sort((a, b) => String(b.savedAt || '').localeCompare(String(a.savedAt || '')));
+        saveRegisteredLeads(reg);
+      }
+
+      sendJson(res, {
+        ok: true,
+        count: reg.length,
+        importedCount,
+        items: reg,
+        lastSyncAt: sheetSyncState.lastSyncAt
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && urlPath === '/api/registered/xlsx') {
+      const buf = buildRegisteredXlsxBuffer(loadRegisteredLeads());
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': 'attachment; filename="Zaevidovane_leady_Legaly.xlsx"',
+        'Cache-Control': 'no-store',
+        'Content-Length': buf.length
+      });
+      res.end(buf);
+      return;
+    }
+
     if (req.method === 'GET' && urlPath === '/api/registered/excel') {
       const buf = buildExcelCsvBuffer(loadRegisteredLeads());
       res.writeHead(200, {
@@ -2220,11 +3497,30 @@ const server = http.createServer(async (req, res) => {
           return true;
         });
         saveRegisteredLeads(filtered);
+        const cfg = loadSheetSyncConfig();
+        if (cfg.webhookUrl) {
+          pushToSheetWebhook('delete', { key: normTarget || rawTarget, name: rawTarget }, cfg).catch(() => {});
+        }
         sendJson(res, { ok: true, count: filtered.length, items: filtered });
         return;
       }
 
       if (act === 'sync') {
+        // Restore webhook config from client if server restarted / woke from Render sleep
+        const curCfg = loadSheetSyncConfig();
+        if (!curCfg.webhookUrl && !curCfg.isEnvLocked && payload.webhookUrl) {
+          const vHook = validateWebhookUrl(payload.webhookUrl, isRemote);
+          if (vHook.ok && vHook.url) {
+            const cleanSheet = payload.sheetUrl ? (ensureHttpUrl(payload.sheetUrl) || '') : '';
+            saveSheetSyncConfig({
+              webhookUrl: vHook.url,
+              sheetUrl: cleanSheet,
+              provider: payload.provider || '',
+              secret: ''
+            });
+          }
+        }
+
         const incoming = Array.isArray(payload.items) ? payload.items : [];
         const removedArr = Array.isArray(payload.removedKeys) ? payload.removedKeys : [];
         const removedSet = new Set();
@@ -2253,6 +3549,32 @@ const server = http.createServer(async (req, res) => {
           reg.sort((a, b) => String(b.savedAt || '').localeCompare(String(a.savedAt || '')));
           saveRegisteredLeads(reg);
         }
+
+        const activeCfg = loadSheetSyncConfig();
+        if (activeCfg.webhookUrl) {
+          if (restoredCount > 0) {
+            pushToSheetWebhook('replace_all', { items: reg }, activeCfg).catch(() => {});
+          } else if (reg.length === 0) {
+            pullFromSheetWebhook(activeCfg).then((pullRes) => {
+              if (!pullRes.ok || !pullRes.items.length) return;
+              const current = loadRegisteredLeads();
+              let added = 0;
+              const ts = formatPragueTimestamp();
+              for (const rawInc of pullRes.items) {
+                const built = buildRegisteredRecordFromInput(rawInc, ts);
+                if (!built || removedSet.has(built.key)) continue;
+                if (findMatchingRegistered(built.key, built.ico, built.domainKey, built.socialKey, current)) continue;
+                current.push(built);
+                added++;
+              }
+              if (added > 0) {
+                current.sort((a, b) => String(b.savedAt || '').localeCompare(String(a.savedAt || '')));
+                saveRegisteredLeads(current);
+              }
+            }).catch(() => {});
+          }
+        }
+
         sendJson(res, { ok: true, count: reg.length, items: reg, restoredCount });
         return;
       }
@@ -2314,12 +3636,17 @@ const server = http.createServer(async (req, res) => {
         legalForm: ar.pravniForma || '',
         justiceUrl: ar.justiceUrl || '',
         googleMapsUrl: item.googleMapsUrl || ld.googleMapsUrl || '',
+        images: normalizeImageList(sc.images || ld.images || item.images, item.photo || ld.photo),
         emailSubject: ai.cold_email_subject || '',
         emailBody: ai.cold_email_body || '',
         callOpener: ai.cold_call_opener || ''
       };
       reg.unshift(newRec);
       saveRegisteredLeads(reg);
+      const syncCfg = loadSheetSyncConfig();
+      if (syncCfg.webhookUrl) {
+        pushToSheetWebhook('upsert', { item: newRec }, syncCfg).catch(() => {});
+      }
       sendJson(res, { ok: true, alreadyExists: false, added: newRec, count: reg.length, items: reg });
       return;
     }
