@@ -39,26 +39,41 @@ if (!savedApiKey && fs.existsSync(ENV_PATH)) {
 }
 
 const GEMINI_CANDIDATES = [
+  'gemini-3.1-flash-lite',
+  'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-flash-lite-latest',
+  'gemini-flash-latest',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
-  'gemini-2.0-flash-lite',
-  'gemini-flash-latest',
-  'gemini-flash-lite-latest'
+  'gemini-2.0-flash'
 ];
 
 const GEMINI_GROUNDED_CANDIDATES = [
-  'gemini-2.5-flash',
-  'gemini-2.0-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-3.1-flash-lite',
+  'gemini-flash-lite-latest',
   'gemini-flash-latest',
-  'gemini-2.5-flash-lite'
+  'gemini-2.5-flash'
 ];
 
 let activeModel = null;
+let activeModelProbePromise = null;
 let lastProbeLog = [];
 // modelId -> timestamp until which it should be skipped
 const deadModels = new Map();
 const deadGroundedModels = new Map();
+
+// Vision photo verification config & in-memory verdict cache (TTL 6h, max 500 entries)
+const VISION_CANDIDATE_LIMIT = 14;
+const VISION_BATCH_CHUNK_SIZE = 8;
+const VISION_MAX_IMAGE_BYTES = Math.floor(1.5 * 1024 * 1024); // 1.5 MB
+const VISION_FETCH_TIMEOUT_MS = 5000; // 5s per image
+const VISION_STEP_BUDGET_MS = 12000; // ~12s hard cap per lead photo step
+const VISION_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6h
+const VISION_CACHE_MAX = 500;
+const visionVerdictCache = new Map();
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -414,6 +429,28 @@ function normalizeImageList(rawImages, fallbackPhoto) {
   return out;
 }
 
+function normalizeImagesMetaList(rawMeta, normalizedImages = []) {
+  if (!Array.isArray(rawMeta) || !rawMeta.length) return [];
+  const byUrl = new Map();
+  for (const m of rawMeta) {
+    if (!m || typeof m !== 'object') continue;
+    const u = ensureHttpUrl(m.url);
+    if (!u || byUrl.has(u)) continue;
+    const rawKind = String(m.kind || '').toLowerCase().trim();
+    const kind = (rawKind === 'interior' || rawKind === 'exterior' || rawKind === 'mural') ? rawKind : 'interior';
+    const caption = String(m.caption || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    byUrl.set(u, { url: u, kind, caption });
+  }
+  if (Array.isArray(normalizedImages) && normalizedImages.length) {
+    const aligned = [];
+    for (const imgUrl of normalizedImages) {
+      if (byUrl.has(imgUrl)) aligned.push(byUrl.get(imgUrl));
+    }
+    return aligned.slice(0, 4);
+  }
+  return Array.from(byUrl.values()).slice(0, 4);
+}
+
 function getLeadPrimaryPhoto(r) {
   if (!r || typeof r !== 'object') return '';
   if (Array.isArray(r.images) && r.images.length) return String(r.images[0] || '');
@@ -754,7 +791,7 @@ async function validatePublicHttpUrl(rawUrl) {
     return { ok: false, status: 400, error: 'invalid_url' };
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') {
-    return { ok: false, status: 400, error: 'unsupported_protocol' };
+    return { ok: false, status: 403, error: 'unsupported_protocol' };
   }
   const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
@@ -782,37 +819,40 @@ async function validatePublicHttpUrl(rawUrl) {
   }
 }
 
-async function handleImageProxy(req, res, parsedUrl) {
-  const rawTarget = parsedUrl.searchParams.get('url') || '';
-  const rawRef = parsedUrl.searchParams.get('ref') || '';
+async function fetchSafeImageBuffer(rawTarget, options = {}) {
+  const {
+    refUrl = '',
+    maxBytes = 4 * 1024 * 1024,
+    timeoutMs = 6000,
+    acceptHeader = 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+    deadlineMs = 0
+  } = options;
+
   if (!rawTarget) {
-    sendJson(res, { ok: false, error: 'Missing url parameter' }, 400);
-    return;
+    return { ok: false, status: 400, error: 'Missing url parameter' };
   }
 
   let refHeader = '';
-  if (rawRef) {
+  if (refUrl) {
     try {
-      const ru = new URL(rawRef);
+      const ru = new URL(refUrl);
       if (ru.protocol === 'http:' || ru.protocol === 'https:') refHeader = ru.toString();
     } catch {}
   }
 
-  const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
-  const deadline = Date.now() + 6000;
-  let currentUrl = rawTarget;
+  const ownDeadline = Date.now() + timeoutMs;
+  const deadline = deadlineMs > 0 ? Math.min(ownDeadline, deadlineMs) : ownDeadline;
+  let currentUrl = String(rawTarget).trim();
 
   for (let hop = 0; hop <= 4; hop++) {
     const remaining = deadline - Date.now();
     if (remaining <= 200) {
-      sendJson(res, { ok: false, error: 'timeout' }, 504);
-      return;
+      return { ok: false, status: 504, error: 'timeout' };
     }
 
     const check = await validatePublicHttpUrl(currentUrl);
     if (!check.ok) {
-      sendJson(res, { ok: false, error: check.error }, check.status);
-      return;
+      return { ok: false, status: check.status, error: check.error };
     }
 
     const referer = refHeader || `${check.url.origin}/`;
@@ -822,47 +862,42 @@ async function handleImageProxy(req, res, parsedUrl) {
         method: 'GET',
         headers: {
           'User-Agent': UA,
-          'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          'Accept': acceptHeader,
           'Accept-Language': 'cs-CZ,cs;q=0.9,en;q=0.8',
           'Referer': referer
         },
         redirect: 'manual',
-        signal: AbortSignal.timeout(remaining)
+        signal: AbortSignal.timeout(Math.max(200, deadline - Date.now()))
       });
     } catch (e) {
-      sendJson(res, { ok: false, error: e.message || 'fetch_failed' }, 502);
-      return;
+      const isTimeout = /timeout|aborted/i.test(String(e && e.message || e && e.name || ''));
+      return { ok: false, status: isTimeout ? 504 : 502, error: e.message || 'fetch_failed' };
     }
 
     if (resp.status >= 300 && resp.status < 400 && resp.headers.get('location')) {
       if (hop === 4) {
-        sendJson(res, { ok: false, error: 'too_many_redirects' }, 502);
-        return;
+        return { ok: false, status: 502, error: 'too_many_redirects' };
       }
       try {
         currentUrl = new URL(resp.headers.get('location'), check.url).toString();
       } catch {
-        sendJson(res, { ok: false, error: 'invalid_redirect' }, 502);
-        return;
+        return { ok: false, status: 502, error: 'invalid_redirect' };
       }
       continue;
     }
 
     if (!resp.ok) {
-      sendJson(res, { ok: false, error: `upstream_http_${resp.status}` }, resp.status === 404 ? 404 : 502);
-      return;
+      return { ok: false, status: resp.status === 404 ? 404 : 502, error: `upstream_http_${resp.status}` };
     }
 
     const rawCt = (resp.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
     if (!rawCt.startsWith('image/') || rawCt === 'image/svg+xml') {
-      sendJson(res, { ok: false, error: 'unsupported_image_type' }, 415);
-      return;
+      return { ok: false, status: 415, error: 'unsupported_image_type' };
     }
 
     const contentLen = parseInt(resp.headers.get('content-length') || '0', 10);
-    if (contentLen > MAX_IMAGE_BYTES) {
-      sendJson(res, { ok: false, error: 'image_too_large' }, 413);
-      return;
+    if (contentLen > maxBytes) {
+      return { ok: false, status: 413, error: 'image_too_large' };
     }
 
     try {
@@ -873,42 +908,151 @@ async function handleImageProxy(req, res, parsedUrl) {
         while (true) {
           if (Date.now() > deadline) {
             try { await reader.cancel(); } catch {}
-            sendJson(res, { ok: false, error: 'timeout' }, 504);
-            return;
+            return { ok: false, status: 504, error: 'timeout' };
           }
           const { done, value } = await reader.read();
           if (done) break;
           total += value.byteLength;
-          if (total > MAX_IMAGE_BYTES) {
+          if (total > maxBytes) {
             try { await reader.cancel(); } catch {}
-            sendJson(res, { ok: false, error: 'image_too_large' }, 413);
-            return;
+            return { ok: false, status: 413, error: 'image_too_large' };
           }
           chunks.push(Buffer.from(value));
         }
       } else {
         const ab = await resp.arrayBuffer();
-        if (ab.byteLength > MAX_IMAGE_BYTES) {
-          sendJson(res, { ok: false, error: 'image_too_large' }, 413);
-          return;
+        if (ab.byteLength > maxBytes) {
+          return { ok: false, status: 413, error: 'image_too_large' };
         }
         chunks.push(Buffer.from(ab));
       }
 
       const body = Buffer.concat(chunks);
-      res.writeHead(200, {
-        'Content-Type': rawCt,
-        'Cache-Control': 'public, max-age=3600',
-        'X-Content-Type-Options': 'nosniff',
-        'Content-Length': body.length
-      });
-      res.end(body);
-      return;
+      return {
+        ok: true,
+        buffer: body,
+        contentType: rawCt,
+        finalUrl: check.url.toString()
+      };
     } catch (e) {
-      sendJson(res, { ok: false, error: e.message || 'read_error' }, 502);
-      return;
+      return { ok: false, status: 502, error: e.message || 'read_error' };
     }
   }
+
+  return { ok: false, status: 502, error: 'too_many_redirects' };
+}
+
+function inspectImageBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 2500) {
+    return { ok: false, reason: 'buffer_too_small' };
+  }
+
+  let mimeType = '';
+  let width = 0;
+  let height = 0;
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf.length >= 24 &&
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47 &&
+    buf[4] === 0x0D && buf[5] === 0x0A && buf[6] === 0x1A && buf[7] === 0x0A
+  ) {
+    mimeType = 'image/png';
+    width = buf.readUInt32BE(16);
+    height = buf.readUInt32BE(20);
+  } else if (buf.length >= 4 && buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) {
+    // JPEG: scan SOF markers for actual width/height
+    mimeType = 'image/jpeg';
+    let offset = 2;
+    while (offset + 9 < buf.length) {
+      if (buf[offset] !== 0xFF) {
+        offset++;
+        continue;
+      }
+      let marker = buf[offset + 1];
+      while (marker === 0xFF && offset + 2 < buf.length) {
+        offset++;
+        marker = buf[offset + 1];
+      }
+      if (marker === 0xD8 || marker === 0xD9 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+        offset += 2;
+        continue;
+      }
+      if (offset + 4 >= buf.length) break;
+      const segLen = buf.readUInt16BE(offset + 2);
+      if (segLen < 2) break;
+      const isSof = (
+        (marker >= 0xC0 && marker <= 0xC3) ||
+        (marker >= 0xC5 && marker <= 0xC7) ||
+        (marker >= 0xC9 && marker <= 0xCB) ||
+        (marker >= 0xCD && marker <= 0xCF)
+      );
+      if (isSof && offset + 9 < buf.length) {
+        height = buf.readUInt16BE(offset + 5);
+        width = buf.readUInt16BE(offset + 7);
+        break;
+      }
+      offset += 2 + segLen;
+    }
+  } else if (
+    buf.length >= 30 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    mimeType = 'image/webp';
+    const chunkType = buf.toString('ascii', 12, 16);
+    if (chunkType === 'VP8 ' && buf.length >= 30) {
+      width = buf.readUInt16LE(26) & 0x3FFF;
+      height = buf.readUInt16LE(28) & 0x3FFF;
+    } else if (chunkType === 'VP8L' && buf.length >= 25) {
+      const b0 = buf[21];
+      const b1 = buf[22];
+      const b2 = buf[23];
+      const b3 = buf[24];
+      width = 1 + (((b1 & 0x3F) << 8) | b0);
+      height = 1 + (((b3 & 0x0F) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6));
+    } else if (chunkType === 'VP8X' && buf.length >= 30) {
+      width = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+      height = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+    }
+  } else {
+    return { ok: false, reason: 'unsupported_format' };
+  }
+
+  if (width > 0 && height > 0) {
+    if (width < 280 || height < 180) {
+      return { ok: false, reason: `dimensions_too_small_${width}x${height}`, mimeType, width, height };
+    }
+    const ratio = width / height;
+    if (ratio > 4.0 || ratio < 0.28) {
+      return { ok: false, reason: `extreme_banner_ratio_${width}x${height}`, mimeType, width, height };
+    }
+  }
+
+  return { ok: true, mimeType, width, height };
+}
+
+async function handleImageProxy(req, res, parsedUrl) {
+  const rawTarget = parsedUrl.searchParams.get('url') || '';
+  const rawRef = parsedUrl.searchParams.get('ref') || '';
+  const out = await fetchSafeImageBuffer(rawTarget, {
+    refUrl: rawRef,
+    maxBytes: 4 * 1024 * 1024,
+    timeoutMs: 6000
+  });
+
+  if (!out.ok) {
+    sendJson(res, { ok: false, error: out.error }, out.status);
+    return;
+  }
+
+  res.writeHead(200, {
+    'Content-Type': out.contentType,
+    'Cache-Control': 'public, max-age=3600',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Length': out.buffer.length
+  });
+  res.end(out.buffer);
 }
 
 // --- Universal Cloud Spreadsheet Sync (Google Sheets Apps Script & Excel Power Automate) ---
@@ -2156,7 +2300,35 @@ function extractCleanEmails(rawHtml, visibleText) {
   };
 }
 
-const NON_PHOTO_URL_RE = /(?:^data:image|^javascript:|^blob:|\.svg(?:[?#]|$)|\.ico(?:[?#]|$)|(?:^|[\/_\-.?&])(?:1x1|pixel|logo|icon|favicon|avatar|badge|sprite|spinner|loader|cookie|gravatar|analytics|flag|arrow|placeholder|blank|spacer|transparent|captcha|recaptcha)(?:[\/_\-.?&#]|$)|maps\.gstatic|facebook\.com\/tr|doubleclick|googlesyndication|googletagmanager)/i;
+const NON_PHOTO_URL_RE = /(?:^data:image|^javascript:|^blob:|\.(?:svg|ico|gif|pdf|mp4|webm|woff2?)(?:[?#]|$)|[?&](?:format|ext)=(?:svg|ico|gif)\b|(?:^|[\/,])blur_\d+\b|(?:^|[\/_\-.?&=])(?:1x1|2x2|pixel|logo|logotyp|icon|ikona|favicon|avatar|profilovka|badge|sprite|spinner|loader|cookie|gravatar|analytics|flag|arrow|placeholder|blank|spacer|transparent|captcha|recaptcha|banner|reklama|button|btn|emoji|wp-smiley|smilie|qrcode|qr-code|voucher|poukaz|certifikat|certificate|award|seal|signature|podpis|stars|rating|payment|platba|visa|mastercard|gopay|comgate|heureka|zbozi)(?:[\/_\-.?&#=]|$)|maps\.gstatic|maps\.googleapis|facebook\.com\/tr|facebook\.com\/images\/fb_icon|static\.xx\.fbcdn\.net|rsrc\.php|t51\.2885-19|doubleclick|googlesyndication|googletagmanager|gravatar\.com|wp-includes\/images|s\.w\.org\/images)/i;
+
+function hasSmallUrlDimensions(u) {
+  try {
+    // Check explicit small dimensions in URL path, e.g. -150x150.jpg, /w_180,h_120/, /200x100/
+    for (const m of u.pathname.matchAll(/(?:^|[\/_\-.])(\d{1,4})x(\d{1,4})(?=[\/_\-.]|$)/gi)) {
+      const w = parseInt(m[1], 10);
+      const h = parseInt(m[2], 10);
+      if ((w === 1 && h === 1) || (w === 2 && h === 2)) return true;
+      // Ignore aspect-ratio tokens like 16x9, 4x3, 3x2
+      if (w >= 20 && h >= 20 && !(w === 16 && h === 9)) {
+        if (w < 300 || h < 180 || (w <= 300 && h < 300)) return true;
+      }
+    }
+    const wTransform = u.pathname.match(/(?:^|[\/,])w_(\d{2,4})(?=[\/,]|$)/i);
+    if (wTransform && parseInt(wTransform[1], 10) > 0 && parseInt(wTransform[1], 10) < 300) return true;
+    const hTransform = u.pathname.match(/(?:^|[\/,])h_(\d{2,4})(?=[\/,]|$)/i);
+    if (hTransform && parseInt(hTransform[1], 10) > 0 && parseInt(hTransform[1], 10) < 200) return true;
+
+    for (const param of ['w', 'width', 'h', 'height', 'size', 's']) {
+      const val = u.searchParams.get(param);
+      if (val && /^\d+$/.test(val.trim())) {
+        const num = parseInt(val.trim(), 10);
+        if (num > 0 && num < 300) return true;
+      }
+    }
+  } catch {}
+  return false;
+}
 
 function isLikelyPhotoUrl(urlStr) {
   if (!urlStr) return false;
@@ -2169,6 +2341,7 @@ function isLikelyPhotoUrl(urlStr) {
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
   const full = u.toString();
   if (NON_PHOTO_URL_RE.test(full)) return false;
+  if (hasSmallUrlDimensions(u)) return false;
   return true;
 }
 
@@ -2176,9 +2349,19 @@ function getCanonicalImageKey(urlStr) {
   try {
     const u = new URL(urlStr);
     u.hash = '';
+    const hostLower = u.hostname.toLowerCase();
     const pathLower = u.pathname.toLowerCase();
+    if (hostLower.endsWith('wixstatic.com')) {
+      const wixMatch = u.pathname.match(/^\/media\/([^\/]+)/i);
+      if (wixMatch) return `${u.origin.toLowerCase()}/media/${wixMatch[1].toLowerCase()}`;
+    }
+    if (pathLower === '/_next/image' && u.searchParams.get('url')) {
+      return `${u.origin.toLowerCase()}/_next/image?url=${u.searchParams.get('url')}`;
+    }
     if (/\.(jpe?g|png|webp|avif|gif)$/i.test(pathLower)) {
-      return `${u.origin.toLowerCase()}${u.pathname}`;
+      // Collapse WordPress / CMS size suffixes (-1024x683.jpg vs .jpg) so we don't duplicate the same photo
+      const baseNoSize = u.pathname.replace(/-\d{2,4}x\d{2,4}(?=\.(?:jpe?g|png|webp|avif)$)/i, '');
+      return `${u.origin.toLowerCase()}${baseNoSize}`;
     }
     return `${u.origin.toLowerCase()}${u.pathname}${u.search}`;
   } catch {
@@ -2186,111 +2369,168 @@ function getCanonicalImageKey(urlStr) {
   }
 }
 
-function parseBestSrcsetUrl(srcset) {
+function parseBestSrcsetEntry(srcset) {
   const raw = String(srcset || '').trim();
-  if (!raw) return '';
+  if (!raw) return { url: '', score: -1 };
   let bestUrl = '';
   let bestScore = -1;
-  for (const part of raw.split(',')) {
-    const tokens = part.trim().split(/\s+/).filter(Boolean);
-    if (!tokens.length) continue;
-    const candUrl = tokens[0];
-    const desc = tokens[1] || '';
-    let score = 1;
-    const wm = desc.match(/^(\d+)w$/i);
-    const xm = desc.match(/^(\d+(?:\.\d+)?)x$/i);
-    if (wm) score = parseInt(wm[1], 10);
-    else if (xm) score = Math.round(parseFloat(xm[1]) * 600);
-    if (score > bestScore) {
-      bestScore = score;
-      bestUrl = candUrl;
+  // Split srcset entries without breaking commas inside Cloudinary/Wix URLs (e.g. /w_800,h_600/)
+  const parts = raw
+    .replace(/(\s\d+(?:w|(?:\.\d+)?x))\s*,\s*/gi, '$1\n')
+    .replace(/,\s+(?=(?:https?:\/\/|\/\/|\/))/gi, '\n')
+    .split('\n');
+
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    // Fallback split if standard URLs had no descriptor before comma
+    const subParts = /\s\d+(?:w|(?:\.\d+)?x)$/i.test(trimmed) ? [trimmed] : trimmed.split(/,\s+/);
+    for (const sp of subParts) {
+      const tokens = sp.trim().split(/\s+/).filter(Boolean);
+      if (!tokens.length) continue;
+      const candUrl = tokens[0].replace(/^,+|,+$/g, '');
+      const desc = tokens[1] || '';
+      let score = 1;
+      const wm = desc.match(/^(\d+)w$/i);
+      const xm = desc.match(/^(\d+(?:\.\d+)?)x$/i);
+      if (wm) score = parseInt(wm[1], 10);
+      else if (xm) score = Math.round(parseFloat(xm[1]) * 600);
+      if (score >= 300 || (!wm && score > 0)) {
+        if (score > bestScore) {
+          bestScore = score;
+          bestUrl = candUrl;
+        }
+      }
     }
   }
-  return bestUrl;
+  return { url: bestUrl, score: bestScore };
 }
 
-function extractImagesFromHtml(html, baseUrl, maxCount = 4, existing = []) {
+function parseBestSrcsetUrl(srcset) {
+  return parseBestSrcsetEntry(srcset).url;
+}
+
+function parseDeclaredImgPx(tag, attr) {
+  const attrRe = new RegExp(`\\b${attr}\\s*=\\s*(?:["']\\s*(\\d+)(?:px)?\\s*["']|(\\d+)(?:px)?(?=\\s|>|\\/))`, 'i');
+  const m = tag.match(attrRe);
+  if (m) return parseInt(m[1] || m[2], 10) || 0;
+  const styleM = tag.match(/\bstyle=["']([^"']+)["']/i);
+  if (styleM) {
+    const stRe = new RegExp(`(?:^|;)\\s*(?:max-)?${attr}\\s*:\\s*(\\d+)px\\b`, 'i');
+    const sm = styleM[1].match(stRe);
+    if (sm) return parseInt(sm[1], 10) || 0;
+  }
+  return 0;
+}
+
+function extractImagesFromHtml(html, baseUrl, maxCount = VISION_CANDIDATE_LIMIT, existing = [], options = {}) {
+  const { metaOnly = false, skipMeta = false } = options;
   const out = [];
   const seen = new Set();
 
   const tryAdd = (rawUrl) => {
-    if (out.length >= maxCount) return;
+    if (out.length >= maxCount) return false;
     const cleaned = decodeHtml(String(rawUrl || '')).trim().replace(/^["']|["']$/g, '');
-    if (!cleaned || /^(data:|javascript:|blob:|mailto:|tel:|#)/i.test(cleaned)) return;
+    if (!cleaned || /^(data:|javascript:|blob:|mailto:|tel:|#)/i.test(cleaned)) return false;
     let resolved;
     try {
       resolved = new URL(cleaned, baseUrl);
       resolved.hash = '';
     } catch {
-      return;
+      return false;
     }
     const str = resolved.toString();
-    if (!isLikelyPhotoUrl(str)) return;
+    if (!isLikelyPhotoUrl(str)) return false;
     const canon = getCanonicalImageKey(str);
-    if (seen.has(canon)) return;
+    if (seen.has(canon)) return false;
     seen.add(canon);
     out.push(str);
+    return true;
   };
 
   for (const prev of (existing || [])) {
     tryAdd(prev);
   }
   if (out.length >= maxCount || !html) return out;
+  const htmlStr = String(html);
 
-  // Priority 1a: og:image & twitter:image meta tags
-  for (const m of String(html).matchAll(/<meta\b[^>]*>/gi)) {
-    if (out.length >= maxCount) break;
-    const tag = m[0];
-    const propMatch = tag.match(/(?:property|name)=["']([^"']+)["']/i);
-    if (!propMatch) continue;
-    const prop = propMatch[1].toLowerCase().trim();
-    if (prop === 'og:image' || prop === 'og:image:secure_url' || prop === 'og:image:url' || prop === 'twitter:image' || prop === 'twitter:image:src') {
-      const contentMatch = tag.match(/content=["']([^"']+)["']/i);
-      if (contentMatch && contentMatch[1]) tryAdd(contentMatch[1]);
-    }
-  }
-
-  // Priority 1b: JSON-LD image fields (string, array, or ImageObject.url)
-  const collectJsonLdImages = (node) => {
-    if (!node || out.length >= maxCount) return;
-    if (Array.isArray(node)) {
-      for (const el of node) collectJsonLdImages(el);
-      return;
-    }
-    if (typeof node !== 'object') return;
-    const imgField = node.image || node.photo || node.photos;
-    if (imgField) {
-      const imgs = Array.isArray(imgField) ? imgField : [imgField];
-      for (const im of imgs) {
-        if (typeof im === 'string') tryAdd(im);
-        else if (im && typeof im === 'object') {
-          if (typeof im.url === 'string') tryAdd(im.url);
-          else if (typeof im.contentUrl === 'string') tryAdd(im.contentUrl);
-        }
+  if (!skipMeta) {
+    // Priority 1a: og:image & twitter:image meta tags
+    for (const m of htmlStr.matchAll(/<meta\b[^>]*>/gi)) {
+      if (out.length >= maxCount) break;
+      const tag = m[0];
+      const propMatch = tag.match(/(?:property|name)=["']([^"']+)["']/i);
+      if (!propMatch) continue;
+      const prop = propMatch[1].toLowerCase().trim();
+      if (prop === 'og:image' || prop === 'og:image:secure_url' || prop === 'og:image:url' || prop === 'twitter:image' || prop === 'twitter:image:src') {
+        const contentMatch = tag.match(/content=["']([^"']+)["']/i);
+        if (contentMatch && contentMatch[1]) tryAdd(contentMatch[1]);
       }
     }
-    if (Array.isArray(node['@graph'])) collectJsonLdImages(node['@graph']);
-  };
 
-  for (const m of String(html).matchAll(/<script[^>]*ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
-    if (out.length >= maxCount) break;
-    try {
-      collectJsonLdImages(JSON.parse(m[1].trim()));
-    } catch {}
+    // Priority 1b: JSON-LD image fields (skipping Person / MenuItem / Product & logo fields)
+    const skippedLdTypes = /^(Person|MenuItem|Product|Offer|Brand|ListItem|Review)$/i;
+    const collectJsonLdImages = (node) => {
+      if (!node || out.length >= maxCount) return;
+      if (Array.isArray(node)) {
+        for (const el of node) collectJsonLdImages(el);
+        return;
+      }
+      if (typeof node !== 'object') return;
+      const rawType = Array.isArray(node['@type']) ? node['@type'].join(',') : String(node['@type'] || '');
+      if (!skippedLdTypes.test(rawType.trim())) {
+        const imgField = node.image || node.photo || node.photos;
+        if (imgField) {
+          const imgs = Array.isArray(imgField) ? imgField : [imgField];
+          for (const im of imgs) {
+            if (typeof im === 'string') tryAdd(im);
+            else if (im && typeof im === 'object') {
+              const w = Number(im.width) || 0;
+              const h = Number(im.height) || 0;
+              if ((w > 0 && w < 300) || (h > 0 && h < 300)) continue;
+              if (typeof im.url === 'string') tryAdd(im.url);
+              else if (typeof im.contentUrl === 'string') tryAdd(im.contentUrl);
+            }
+          }
+        }
+      }
+      if (Array.isArray(node['@graph'])) collectJsonLdImages(node['@graph']);
+    };
+
+    for (const m of htmlStr.matchAll(/<script[^>]*ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+      if (out.length >= maxCount) break;
+      try {
+        collectJsonLdImages(JSON.parse(m[1].trim()));
+      } catch {}
+    }
   }
 
-  // Priority 2: <img> tags from page HTML
-  for (const m of String(html).matchAll(/<img\b[^>]*>/gi)) {
+  if (metaOnly || out.length >= maxCount) return out;
+
+  // Priority 2: Gallery lightbox links (<a href="...full.jpg|png|webp">) — full-res photos behind small thumbnails
+  for (const m of htmlStr.matchAll(/<a\b[^>]*\bhref=["']([^"'#]+)["'][^>]*>/gi)) {
+    if (out.length >= maxCount) break;
+    const tag = m[0];
+    const href = decodeHtml(m[1]).trim();
+    if (!/\.(?:jpe?g|png|webp)(?:[?].*)?$/i.test(href)) continue;
+    if (/\b(?:logo|icon|avatar|banner|voucher|poukaz|certifik|menu|jideln|cenik)\b/i.test(tag)) continue;
+    tryAdd(href);
+  }
+
+  // Priority 3: <img> tags (preferring full-res data-* / largest srcset variant; drop < 300px declared)
+  for (const m of htmlStr.matchAll(/<img\b[^>]*>/gi)) {
     if (out.length >= maxCount) break;
     const tag = m[0];
 
-    const wMatch = tag.match(/\bwidth=["']?(\d+)(?:px)?["']?/i);
-    const hMatch = tag.match(/\bheight=["']?(\d+)(?:px)?["']?/i);
-    if (wMatch && parseInt(wMatch[1], 10) > 0 && parseInt(wMatch[1], 10) < 120) continue;
-    if (hMatch && parseInt(hMatch[1], 10) > 0 && parseInt(hMatch[1], 10) < 120) continue;
-
     const classIdMatch = tag.match(/\b(?:class|id)=["']([^"']+)["']/i);
-    if (classIdMatch && /\b(logo|favicon|icon|avatar|badge|sprite|spinner|loader|cookie|flag)\b/i.test(classIdMatch[1])) continue;
+    if (classIdMatch && /(?:^|[\s_\-])(?:logo|custom-logo|site-logo|brand|favicon|icon|avatar|author|testimonial|review|badge|sprite|spinner|loader|cookie|flag|banner|promo-banner|ad-banner|emoji|wp-smiley|payment|partner|sponsor)(?:$|[\s_\-])/i.test(classIdMatch[1])) {
+      continue;
+    }
+
+    const altMatch = tag.match(/\balt=["']([^"']+)["']/i);
+    if (altMatch && /\b(?:logo|logotyp|ikona|favicon|avatar|qr\s*k[oó]d)\b/i.test(altMatch[1])) {
+      continue;
+    }
 
     const getAttr = (attrName) => {
       const re = new RegExp(`\\b${attrName}=["']([^"']+)["']`, 'i');
@@ -2298,48 +2538,106 @@ function extractImagesFromHtml(html, baseUrl, maxCount = 4, existing = []) {
       return am ? decodeHtml(am[1]).trim() : '';
     };
 
+    const bestDataSrcset = parseBestSrcsetEntry(getAttr('data-srcset'));
+    const bestSrcset = parseBestSrcsetEntry(getAttr('srcset'));
+    const topSrcset = bestDataSrcset.score >= bestSrcset.score ? bestDataSrcset : bestSrcset;
+
+    const declW = parseDeclaredImgPx(tag, 'width');
+    const declH = parseDeclaredImgPx(tag, 'height');
+    const hasSmallDeclared = (declW > 0 && declW < 300) || (declH > 0 && declH < 300);
+
+    if (hasSmallDeclared) {
+      // Rescue ONLY if responsive srcset explicitly provides a >= 600w full-size photo with photo-like aspect ratio
+      const okAspect = !(declW > 0 && declH > 0 && (declW / declH > 3.2 || declH / declW > 2.5));
+      if (topSrcset.url && topSrcset.score >= 600 && declW >= 200 && (declH === 0 || declH >= 150) && okAspect) {
+        tryAdd(topSrcset.url);
+      }
+      continue;
+    }
+
     const candidates = [
+      getAttr('data-large_image'),
+      getAttr('data-full-url'),
+      getAttr('data-orig-file'),
+      topSrcset.score >= 400 ? topSrcset.url : '',
+      getAttr('data-original'),
       getAttr('data-src'),
       getAttr('data-lazy-src'),
-      getAttr('data-original'),
-      parseBestSrcsetUrl(getAttr('data-srcset')),
-      parseBestSrcsetUrl(getAttr('srcset')),
+      topSrcset.url,
       getAttr('src')
     ].filter(Boolean);
 
     for (const c of candidates) {
-      const before = out.length;
-      tryAdd(c);
-      if (out.length > before) break;
+      if (tryAdd(c)) break;
+    }
+  }
+
+  // Priority 4: <picture><source srcset="..."> & inline hero/gallery background-image URLs
+  if (out.length < maxCount) {
+    for (const m of htmlStr.matchAll(/<source\b[^>]*\b(?:data-)?srcset=["']([^"']+)["'][^>]*>/gi)) {
+      if (out.length >= maxCount) break;
+      const tag = m[0];
+      if (/type=["']image\/(?:svg|gif|avif)/i.test(tag)) continue;
+      const mediaM = tag.match(/max-width\s*:\s*(\d+)px/i);
+      if (mediaM && parseInt(mediaM[1], 10) < 400) continue;
+      const best = parseBestSrcsetUrl(decodeHtml(m[1]));
+      if (best) tryAdd(best);
+    }
+  }
+
+  if (out.length < maxCount) {
+    for (const m of htmlStr.matchAll(/background(?:-image)?\s*:\s*url\(\s*(['"]?)([^'")]+)\1\s*\)/gi)) {
+      if (out.length >= maxCount) break;
+      tryAdd(m[2]);
     }
   }
 
   return out;
 }
 
-function discoverGalleryUrl(homeHtml, baseUrl) {
+function discoverGalleryUrls(homeHtml, baseUrl, maxUrls = 2) {
   let baseHost = '';
-  try { baseHost = new URL(baseUrl).hostname.replace(/^www\./, ''); } catch { return ''; }
+  try { baseHost = new URL(baseUrl).hostname.replace(/^www\./, ''); } catch { return []; }
 
-  const galleryPathRe = /\/(galerie|fotogalerie|interier|interiery|prostory|prostor|portfolio|realizace|gallery)\b/i;
-  const galleryLabelRe = /\b(galerie|fotogalerie|interiér|interier|prostory|portfolio|realizace|gallery|fotky)\b/i;
+  const highRe = /(?:interier|interiery|interiér|prostory|prostor|provozovn|ordinace|klinik|kancelar|prostredi|prostředí|mural|street-?art|graffit|fasad|nasten|malb)/i;
+  const medRe = /(?:fotogalerie|galerie|gallery|portfolio|realizace|reference|fotky|photos|works|projekty|projects)/i;
+  const skipRe = /(?:jidelni|napojovy|menu|cenik|ceník|eshop|e-shop|kosik|cart|gdpr|cookies|kariera|nas-tym|nás-tým|team|lekari|lékaři|personal|kontakt|blog|aktuality|novinky)/i;
+
+  const scored = [];
+  const seen = new Set();
 
   for (const m of String(homeHtml || '').matchAll(/<a[^>]+href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
     const href = decodeHtml(m[1]).trim();
-    const label = stripTags(m[2]);
-    if (!galleryPathRe.test(href) && !galleryLabelRe.test(label)) continue;
+    const label = stripTags(m[2]).trim();
+    const combined = `${href} ${label}`;
+    if (skipRe.test(href)) continue;
+
+    let score = 0;
+    if (highRe.test(href)) score += 12;
+    if (highRe.test(label)) score += 10;
+    if (medRe.test(href)) score += 8;
+    if (medRe.test(label)) score += 7;
+    if (score === 0) continue;
+
     try {
       const resolved = new URL(href, baseUrl);
       if (resolved.hostname.replace(/^www\./, '') !== baseHost) continue;
       if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') continue;
       resolved.hash = '';
       const str = resolved.toString();
-      if (str === baseUrl) continue;
-      if (/\.(pdf|jpg|jpeg|png|svg|webp|zip|doc|docx)$/i.test(resolved.pathname)) continue;
-      return str;
+      if (str === baseUrl || seen.has(str)) continue;
+      if (/\.(pdf|jpg|jpeg|png|svg|webp|gif|zip|doc|docx|mp4)$/i.test(resolved.pathname)) continue;
+      seen.add(str);
+      scored.push({ url: str, score });
     } catch {}
   }
-  return '';
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, maxUrls).map(x => x.url);
+}
+
+function discoverGalleryUrl(homeHtml, baseUrl) {
+  return discoverGalleryUrls(homeHtml, baseUrl, 1)[0] || '';
 }
 
 function discoverContactUrls(homeHtml, baseUrl) {
@@ -2393,6 +2691,9 @@ async function scrapeWebsite(lead) {
     instagram: normIg,
     facebook: normFb,
     images: [],
+    imagesMeta: [],
+    imagesNote: '',
+    imageCandidates: [],
     title: '',
     textSnippet: lead.snippet || '',
     error: null
@@ -2467,27 +2768,38 @@ async function scrapeWebsite(lead) {
       ].filter(Boolean);
       res.textSnippet = Array.from(new Set(snippetParts)).join(' | ').slice(0, 1600);
 
-      // Extract up to 4 real space/portfolio photos from homepage (+ at most 1 gallery subpage if < 3 found)
-      res.images = extractImagesFromHtml(home.html, home.finalUrl, 4);
-      if (res.images.length < 3) {
-        const galleryUrl = discoverGalleryUrl(home.html, home.finalUrl);
-        if (galleryUrl) {
-          const gResp = await safeFetchText(galleryUrl, 3500);
-          if (gResp.ok && gResp.html) {
-            res.images = extractImagesFromHtml(gResp.html, gResp.finalUrl || galleryUrl, 4, res.images);
+      // Collect up to ~14 candidate photos (meta/JSON-LD + gallery/interior/portfolio subpages + homepage images)
+      // NOTE: res.images stays [] until Gemini Vision verifies them in enrichBatch!
+      const galleryUrls = discoverGalleryUrls(home.html, home.finalUrl, 2);
+      let candidates = extractImagesFromHtml(home.html, home.finalUrl, 3, [], { metaOnly: true });
+
+      if (galleryUrls.length > 0) {
+        const gResps = await Promise.all(
+          galleryUrls.map(gUrl => safeFetchText(gUrl, 3600).catch(() => ({ ok: false, html: '', finalUrl: gUrl })))
+        );
+        for (let gi = 0; gi < gResps.length; gi++) {
+          const gResp = gResps[gi];
+          if (gResp && gResp.ok && gResp.html) {
+            const cap = Math.min(VISION_CANDIDATE_LIMIT, candidates.length + 8);
+            candidates = extractImagesFromHtml(gResp.html, gResp.finalUrl || galleryUrls[gi], cap, candidates, { skipMeta: true });
           }
+          if (candidates.length >= 11) break;
         }
       }
+
+      candidates = extractImagesFromHtml(home.html, home.finalUrl, VISION_CANDIDATE_LIMIT, candidates);
+      res.imageCandidates = candidates;
     } else {
       res.error = home.error || `HTTP ${home.status}`;
     }
   }
 
-  // Best-effort OpenGraph scrape for IG/FB social-first leads (or when web scrape failed)
-  if (!res.scraped) {
-    const socialTarget = res.instagram || res.facebook;
-    if (socialTarget) {
-      const sResp = await safeFetchText(socialTarget, 4200);
+  // Best-effort OpenGraph scrape for IG/FB social-first leads (or when web scrape failed / had 0 photo candidates)
+  if (!res.scraped || res.imageCandidates.length === 0) {
+    const socialTargets = [res.instagram, res.facebook].filter(Boolean);
+    for (const socialTarget of socialTargets) {
+      if (res.scraped && res.imageCandidates.length > 0) break;
+      const sResp = await safeFetchText(socialTarget, 3800);
       if (sResp.ok && sResp.html) {
         const ogT = extractMetaContent(sResp.html, 'og:title');
         const ogD = extractMetaContent(sResp.html, 'og:description') || extractMetaContent(sResp.html, 'description');
@@ -2495,7 +2807,7 @@ async function scrapeWebsite(lead) {
         const parts = [];
         if (ogT && !isLoginWall) parts.push(ogT);
         if (ogD && !/create an account or log in/i.test(ogD)) parts.push(ogD);
-        if (parts.length > 0) {
+        if (!res.scraped && parts.length > 0) {
           res.scraped = true;
           const bioTxt = parts.join(' | ');
           res.textSnippet = [bioTxt, res.textSnippet].filter(Boolean).join(' | ').slice(0, 1400);
@@ -2508,9 +2820,17 @@ async function scrapeWebsite(lead) {
           if (!res.phones.length) {
             res.phones = extractCleanPhones('', bioTxt);
           }
-          if (!res.images.length) {
-            const ogImg = extractMetaContent(sResp.html, 'og:image');
-            if (ogImg) res.images = extractImagesFromHtml(`<meta property="og:image" content="${ogImg}">`, socialTarget, 4);
+        }
+        if (res.imageCandidates.length < VISION_CANDIDATE_LIMIT) {
+          const ogImg = extractMetaContent(sResp.html, 'og:image') || extractMetaContent(sResp.html, 'twitter:image');
+          if (ogImg) {
+            res.imageCandidates = extractImagesFromHtml(
+              `<meta property="og:image" content="${ogImg}">`,
+              socialTarget,
+              VISION_CANDIDATE_LIMIT,
+              res.imageCandidates,
+              { metaOnly: true }
+            );
           }
         }
       }
@@ -2631,10 +2951,7 @@ async function lookupAres(ico, name, city, mode) {
 }
 
 // --- Gemini Model Probe, Failover & Batch Evaluation ---
-async function resolveWorkingGeminiModel(apiKey, forceRefresh = false) {
-  if (!apiKey) return null;
-  if (!forceRefresh && activeModel && !isModelDead(activeModel)) return activeModel;
-
+async function probeWorkingGeminiModelInternal(apiKey, forceRefresh = false) {
   let candidates = [...GEMINI_CANDIDATES];
   lastProbeLog = [];
 
@@ -2696,6 +3013,17 @@ async function resolveWorkingGeminiModel(apiKey, forceRefresh = false) {
   return null;
 }
 
+async function resolveWorkingGeminiModel(apiKey, forceRefresh = false) {
+  if (!apiKey) return null;
+  if (!forceRefresh && activeModel && !isModelDead(activeModel)) return activeModel;
+  if (!forceRefresh && activeModelProbePromise) return activeModelProbePromise;
+  const p = probeWorkingGeminiModelInternal(apiKey, forceRefresh).finally(() => {
+    if (activeModelProbePromise === p) activeModelProbePromise = null;
+  });
+  if (!forceRefresh) activeModelProbePromise = p;
+  return p;
+}
+
 function parseGeminiJsonArray(rawText) {
   let cleaned = String(rawText || '').trim()
     .replace(/^```(?:json)?\s*/i, '')
@@ -2707,17 +3035,22 @@ function parseGeminiJsonArray(rawText) {
   try {
     parsed = JSON.parse(cleaned);
   } catch {
-    const aStart = cleaned.indexOf('[');
-    const aEnd = cleaned.lastIndexOf(']');
-    if (aStart !== -1 && aEnd > aStart) {
-      parsed = JSON.parse(cleaned.slice(aStart, aEnd + 1));
-    } else {
-      const oStart = cleaned.indexOf('{');
-      const oEnd = cleaned.lastIndexOf('}');
-      if (oStart !== -1 && oEnd > oStart) {
-        parsed = JSON.parse(cleaned.slice(oStart, oEnd + 1));
+    const sanitized = cleaned.replace(/,\s*([\]}])/g, '$1');
+    try {
+      parsed = JSON.parse(sanitized);
+    } catch {
+      const aStart = sanitized.indexOf('[');
+      const aEnd = sanitized.lastIndexOf(']');
+      if (aStart !== -1 && aEnd > aStart) {
+        parsed = JSON.parse(sanitized.slice(aStart, aEnd + 1));
       } else {
-        throw new Error('Odpověď neobsahuje platný JSON');
+        const oStart = sanitized.indexOf('{');
+        const oEnd = sanitized.lastIndexOf('}');
+        if (oStart !== -1 && oEnd > oStart) {
+          parsed = JSON.parse(sanitized.slice(oStart, oEnd + 1));
+        } else {
+          throw new Error('Odpověď neobsahuje platný JSON');
+        }
       }
     }
   }
@@ -2728,7 +3061,7 @@ function parseGeminiJsonArray(rawText) {
   if (parsed && typeof parsed === 'object') {
     const arrProp = parsed.results || parsed.items || parsed.leads || parsed.evaluations || Object.values(parsed).find(Array.isArray);
     if (Array.isArray(arrProp)) return arrProp.flat().filter(x => x && typeof x === 'object');
-    if ('icp_score' in parsed || 'fit_category' in parsed) return [parsed];
+    if ('icp_score' in parsed || 'fit_category' in parsed || 'keep' in parsed || 'kind' in parsed) return [parsed];
   }
   return [];
 }
@@ -2835,6 +3168,498 @@ async function callGeminiBatchWithFailover(prompt, expectedCount, apiKey) {
   return { ok: false, model: null, aiMap: new Map(), error: lastError };
 }
 
+// --- Gemini Vision Verification for Premises & Mural Photos ---
+function getVisionCacheKey(url, mode) {
+  const cleanMode = mode === 'artist' ? 'artist' : 'business';
+  return `${cleanMode}|${String(url || '').trim()}`;
+}
+
+function getCachedVisionVerdict(url, mode, now = Date.now()) {
+  const key = getVisionCacheKey(url, mode);
+  const entry = visionVerdictCache.get(key);
+  if (!entry) return null;
+  if (now > entry.expiresAt) {
+    visionVerdictCache.delete(key);
+    return null;
+  }
+  // Refresh LRU order
+  visionVerdictCache.delete(key);
+  visionVerdictCache.set(key, entry);
+  return {
+    keep: entry.keep,
+    kind: entry.kind,
+    caption: entry.caption,
+    wallScore: entry.wallScore,
+    reason: entry.reason
+  };
+}
+
+function setCachedVisionVerdict(url, mode, verdict, now = Date.now(), ttlMs = VISION_CACHE_TTL_MS) {
+  const key = getVisionCacheKey(url, mode);
+  if (visionVerdictCache.has(key)) {
+    visionVerdictCache.delete(key);
+  }
+  if (visionVerdictCache.size >= VISION_CACHE_MAX) {
+    for (const [k, v] of visionVerdictCache.entries()) {
+      if (now > v.expiresAt) visionVerdictCache.delete(k);
+    }
+    while (visionVerdictCache.size >= VISION_CACHE_MAX) {
+      const oldestKey = visionVerdictCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      visionVerdictCache.delete(oldestKey);
+    }
+  }
+  visionVerdictCache.set(key, {
+    keep: Boolean(verdict.keep),
+    kind: verdict.kind || 'other',
+    caption: String(verdict.caption || '').slice(0, 60),
+    wallScore: Number(verdict.wallScore) || 1,
+    reason: String(verdict.reason || '').slice(0, 160),
+    expiresAt: now + ttlMs
+  });
+}
+
+function clearVisionCache() {
+  visionVerdictCache.clear();
+}
+
+function buildVisionPrompt(mode, count) {
+  if (mode === 'artist') {
+    return `Jsi přísný vizuální kurátor projektu Legály (nástěnné malby, murály a street-art na zdech).
+Dostaneš ${count} fotografií označených indexem i = 0 až ${count - 1}. Posuzuj VÝHRADNĚ to, co je skutečně vidět na samotné fotografii.
+
+PRAVIDLA PRO REŽIM UMĚLEC (artist):
+- keep: true a kind: "mural" nastav POUZE tehdy, pokud fotografie prokazatelně zachycuje NAMALOVANÝ MURÁL, GRAFFITI, STREET-ART nebo VELKOFORMÁTOVOU NÁSTĚNNOU MALBU přímo na zdi / fasádě / stěně interiéru či exteriéru (malá postava umělce u velké pomalované zdi nevadí, pokud malba na zdi dominuje).
+- PŘÍSNĚ ZAMÍTNI (keep: false, kind: "other"):
+  * portréty lidí, selfie, profilovky, skupinové fotky bez dominantní malby na zdi,
+  * loga, grafické plakáty, pozvánky na akce, letáky, textové bannery,
+  * produkty, merch, trička, samolepky, detail sprejů,
+  * obrazy na plátně na malířském stojanu (easel), malé zarámované obrazy/tisky/plakáty pověšené na zdi, kresby na papíře/v bloku, čistě digitální ilustrace, screenshoty webu/telefonu, tetování na kůži.
+- Pokud váháš nebo není jasné, zda jde o skutečnou malbu na zdi, VŽDY nastav keep: false a kind: "other".
+- Upřednostni široké, dobře nasvícené záběry malby na přehledné zdi (ohodnoť wall_score 1–5, kde 5 = široká, dobře nasvícená zeď s murálem).
+- Pro keep: true napiš krátký český popisek "caption" (MAX 60 znaků, zmiň charakter malby/zdi, např. "Velkoformátový barevný murál na boční fasádě"). Pro keep: false dej caption: "".
+
+Vrať POUZE validní JSON pole objektů (pro každý index i jeden objekt):
+[{"i":0,"keep":true,"kind":"mural","wall_score":5,"caption":"Barevný murál na široké venkovní zdi","reason":"Velkoformátová malba na fasádě"}]`;
+  }
+
+  return `Jsi přísný vizuální inspektor prostor pro projekt Legály (zakázkové nástěnné malby do interiérů a na fasády firem).
+Dostaneš ${count} fotografií označených indexem i = 0 až ${count - 1}. Posuzuj VÝHRADNĚ vizuální obsah samotné fotografie (nikoliv název podniku).
+
+PRAVIDLA PRO REŽIM FIRMA (business):
+- keep: true nastav POUZE tehdy, pokud fotografie prokazatelně ukazuje SKUTEČNÝ FYZICKÝ PROSTOR PROVOZOVNY NEBO BUDOVY jako hlavní motiv:
+  * kind: "interior" = skutečný interiér místnosti, vnitřní stěny/zdi, posezení pro hosty s viditelným prostorem a stěnami, recepce, čekárna, ordinace/vyšetřovna, kancelář, zasedačka, sál studia/fitka, vstupní hala.
+  * kind: "exterior" = exteriér budovy, uliční fasáda, průčelí provozovny/výloha se zdí budovy, venkovní stěna objektu.
+- PŘÍSNĚ ZAMÍTNI (keep: false, kind: "other"):
+  * loga, značky, ikony, erby, grafiku, ilustrace,
+  * textové bannery, reklamní plakáty, letáky, dárkové poukazy, jídelní lístky/menu, ceníky, certifikáty, koláže nebo fotky překryté velkým reklamním nápisem,
+  * jídlo, pokrmy na talíři, kávu, nápoje, zákusky, lahve, produkty, zboží nebo detail přístrojů/nástrojů (i když je v rozostřeném pozadí kousek místnosti – pokud je hlavním objektem jídlo/pití/produkt, VŽDY keep: false!),
+  * lidi, portréty, selfie, týmové fotky personálu/lékařů/kuchařů, detail rukou při službě (masáž, kosmetika, tetování na kůži, zubařský zákrok zblízka),
+  * akce, koncerty, večírky a davy lidí zakrývající prostor,
+  * zjevné fotobankové (stock) fotky, 3D mockupy, mapy, půdorysy, screenshoty, QR kódy, auta/vozidla zblízka, zvířata, memy.
+- Pokud váháš nebo není prostor/stěna/fasáda jasně vidět, VŽDY nastav keep: false a kind: "other".
+- Upřednostni široké, dobře nasvícené záběry s volnou přehlednou stěnou vhodnou pro malbu (ohodnoť wall_score 1–5, kde 5 = široký, světlý záběr s volnou nezakrytou zdí; 3 = běžný pohled na prostor/fasádu).
+- Pro keep: true napiš krátký český popisek "caption" (MAX 60 znaků; pokud je vidět pěkná volná/světlá stěna, zmiň to, např. "Světlý interiér kavárny s volnou stěnou", "Recepce a čekárna s čistou zdí", "Uliční fasáda provozovny"). Pro keep: false dej caption: "".
+
+Vrať POUZE validní JSON pole objektů (pro každý index i jeden objekt):
+[{"i":0,"keep":true,"kind":"interior","wall_score":5,"caption":"Světlý interiér s volnou stěnou u posezení","reason":"Široký záběr místnosti a stěn"}]`;
+}
+
+function parseVisionVerdicts(rawText, batchLen, mode) {
+  const cleanMode = mode === 'artist' ? 'artist' : 'business';
+  const arr = parseGeminiJsonArray(rawText);
+  if (!Array.isArray(arr) || arr.length === 0) {
+    throw new Error('Prázdný JSON výstup z Vision modelu');
+  }
+
+  const byIdx = new Map();
+  for (const item of arr) {
+    if (!item || typeof item !== 'object') continue;
+    const rawIdx = item.i !== undefined ? item.i : (item.id !== undefined ? item.id : item.index);
+    const idx = Number(rawIdx);
+    if (Number.isInteger(idx) && idx >= 0 && idx < batchLen && !byIdx.has(idx)) {
+      byIdx.set(idx, item);
+    }
+  }
+
+  if (byIdx.size === 0 && arr.length === batchLen) {
+    for (let i = 0; i < batchLen; i++) {
+      if (arr[i] && typeof arr[i] === 'object') byIdx.set(i, arr[i]);
+    }
+  }
+
+  if (byIdx.size === 0) {
+    throw new Error('Vision JSON neobsahuje platné indexy kandidátů');
+  }
+
+  const verdicts = new Array(batchLen);
+  for (let i = 0; i < batchLen; i++) {
+    const raw = byIdx.get(i);
+    if (!raw) {
+      verdicts[i] = { keep: false, kind: 'other', caption: '', wallScore: 0, reason: 'omitted_by_model' };
+      continue;
+    }
+
+    let keep = raw.keep === true || raw.keep === 'true';
+    let kind = String(raw.kind || 'other').toLowerCase().trim();
+    const reason = String(raw.reason || '').replace(/\s+/g, ' ').trim().slice(0, 160) || (keep ? 'verified' : 'rejected');
+
+    if (!keep || kind === 'other') {
+      keep = false;
+      kind = 'other';
+    } else if (cleanMode === 'artist') {
+      // Artist mode strictly keeps ONLY murals / wall artworks
+      if (kind !== 'mural') {
+        keep = false;
+        kind = 'other';
+      }
+    } else {
+      // Business mode keeps interior / exterior (or mural if wall art already exists in space)
+      if (kind !== 'interior' && kind !== 'exterior' && kind !== 'mural') {
+        keep = false;
+        kind = 'other';
+      }
+    }
+
+    let wallScore = Number(raw.wall_score ?? raw.wallScore ?? 3);
+    if (!Number.isFinite(wallScore)) wallScore = 3;
+    wallScore = keep ? Math.max(1, Math.min(5, Math.round(wallScore))) : 0;
+
+    let caption = '';
+    if (keep) {
+      caption = String(raw.caption || '')
+        .replace(/^["'„“]+|["'“”]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 60);
+      if (!caption) {
+        caption = kind === 'mural'
+          ? 'Nástěnná malba / murál'
+          : kind === 'exterior'
+            ? 'Exteriér a fasáda objektu'
+            : 'Interiér provozovny';
+      }
+    }
+
+    verdicts[i] = { keep, kind, caption, wallScore, reason };
+  }
+
+  return verdicts;
+}
+
+async function callGeminiVisionChunkWithFailover(chunkItems, mode, apiKey, deadlineMs, geminiTransport = null) {
+  const prompt = buildVisionPrompt(mode, chunkItems.length);
+
+  if (typeof geminiTransport === 'function') {
+    const rawOut = await geminiTransport({ chunkItems, mode, prompt });
+    const rawText = typeof rawOut === 'string' ? rawOut : JSON.stringify(rawOut);
+    const verdicts = parseVisionVerdicts(rawText, chunkItems.length, mode);
+    return { ok: true, model: 'stub', verdicts, error: null };
+  }
+
+  if (!apiKey) {
+    return { ok: false, model: null, verdicts: [], error: 'missing_api_key' };
+  }
+
+  const primary = await resolveWorkingGeminiModel(apiKey);
+  const orderedModels = [];
+  if (primary) orderedModels.push(primary);
+  for (const c of GEMINI_CANDIDATES) {
+    if (!orderedModels.includes(c) && !isModelDead(c)) orderedModels.push(c);
+  }
+  if (!orderedModels.length) orderedModels.push(...GEMINI_CANDIDATES.slice(0, 3));
+
+  const parts = [{ text: prompt }];
+  chunkItems.forEach((item, idx) => {
+    parts.push({ text: `--- KANDIDÁT i=${idx} ---` });
+    parts.push({
+      inline_data: {
+        mime_type: item.mimeType,
+        data: item.base64
+      }
+    });
+  });
+  parts.push({ text: `Vrať JSON pole pro všech ${chunkItems.length} kandidátů (i = 0 až ${chunkItems.length - 1}).` });
+
+  let lastError = 'vision_failed';
+
+  for (const model of orderedModels) {
+    const rem = deadlineMs - Date.now();
+    if (rem <= 1100) {
+      if (lastError === 'vision_failed') lastError = 'vision_timeout_budget';
+      break;
+    }
+
+    let useNoThinking = /^gemini-(?:2\.5-flash|3-flash|3\.1-flash)/i.test(model);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const attemptRem = deadlineMs - Date.now();
+      if (attemptRem <= 1000) break;
+      // Cap per-model attempt so upload + non-thinking inference completes reliably while leaving failover headroom
+      const perAttemptTimeout = Math.min(8600, Math.max(1500, attemptRem));
+
+      const generationConfig = {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+        maxOutputTokens: 2048
+      };
+      if (useNoThinking) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
+      try {
+        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts }],
+            generationConfig
+          }),
+          signal: AbortSignal.timeout(perAttemptTimeout)
+        });
+
+        if (!resp.ok) {
+          const errSnippet = (await resp.text().catch(() => '')).slice(0, 260);
+          lastError = `${model}:HTTP_${resp.status}`;
+          if (resp.status === 400 && useNoThinking) {
+            useNoThinking = false;
+            continue;
+          }
+          if (resp.status === 404) {
+            markModelDead(model, 30 * 60 * 1000);
+          } else if (resp.status === 429 && /(limit:\s*0|PerDay|GenerateRequestsPerDay)/i.test(errSnippet)) {
+            markModelDead(model, 15 * 60 * 1000);
+          }
+          // Fail over immediately to next model in orderedModels instead of waiting on the same overloaded model
+          break;
+        }
+
+        const data = await resp.json();
+        const rawText = (data?.candidates?.[0]?.content?.parts || [])
+          .map(pt => pt.text || '')
+          .join('')
+          .trim();
+
+        const verdicts = parseVisionVerdicts(rawText, chunkItems.length, mode);
+        return { ok: true, model, verdicts, error: null };
+      } catch (e) {
+        lastError = `${model}:${e.message || 'vision_exception'}`;
+        break;
+      }
+    }
+  }
+
+  return { ok: false, model: null, verdicts: [], error: lastError };
+}
+
+async function runWithConcurrency(items, concurrency, workerFn) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (true) {
+      const idx = cursor++;
+      if (idx >= items.length) break;
+      results[idx] = await workerFn(items[idx], idx);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+async function verifyCandidateImagesWithVision(candidateUrls, options = {}) {
+  const {
+    mode = 'business',
+    refUrl = '',
+    apiKey = savedApiKey,
+    budgetMs = VISION_STEP_BUDGET_MS,
+    maxCandidates = VISION_CANDIDATE_LIMIT,
+    chunkSize = VISION_BATCH_CHUNK_SIZE,
+    imageFetcher = null,
+    geminiTransport = null
+  } = options;
+
+  const cleanMode = mode === 'artist' ? 'artist' : 'business';
+  const startMs = Date.now();
+  const hardDeadline = startMs + budgetMs;
+
+  const uniqueCandidates = [];
+  const seenCanon = new Set();
+  for (const raw of (Array.isArray(candidateUrls) ? candidateUrls : [])) {
+    if (uniqueCandidates.length >= maxCandidates) break;
+    const u = ensureHttpUrl(raw);
+    if (!u || !isLikelyPhotoUrl(u)) continue;
+    const ck = getCanonicalImageKey(u);
+    if (seenCanon.has(ck)) continue;
+    seenCanon.add(ck);
+    uniqueCandidates.push(u);
+  }
+
+  const stats = {
+    candidates: uniqueCandidates.length,
+    downloaded: 0,
+    kept: 0,
+    cacheHits: 0,
+    batchesSent: 0,
+    rejected: []
+  };
+
+  if (!apiKey && typeof geminiTransport !== 'function') {
+    return {
+      images: [],
+      imagesMeta: [],
+      imagesNote: 'Fotky nebylo možné ověřit AI',
+      stats
+    };
+  }
+
+  if (uniqueCandidates.length === 0) {
+    return {
+      images: [],
+      imagesMeta: [],
+      imagesNote: 'Na webu nebyly nalezeny fotky prostor',
+      stats
+    };
+  }
+
+  const evaluated = []; // { origIdx, url, keep, kind, caption, wallScore, reason }
+  const uncached = [];
+
+  uniqueCandidates.forEach((url, origIdx) => {
+    const cached = getCachedVisionVerdict(url, cleanMode);
+    if (cached) {
+      stats.cacheHits++;
+      evaluated.push({ origIdx, url, ...cached });
+      if (!cached.keep) {
+        stats.rejected.push({ url, reason: `cached:${cached.reason}` });
+      }
+    } else {
+      uncached.push({ origIdx, url });
+    }
+  });
+
+  let visionAttempted = 0;
+  let visionSucceeded = 0;
+
+  if (uncached.length > 0) {
+    // Cap download phase to ~3.6s max so ~8.4s of the 12s budget remains for Gemini Vision upload + inference
+    const downloadDeadline = Math.min(hardDeadline - 6800, startMs + Math.max(1800, Math.min(3600, Math.floor(budgetMs * 0.35))));
+    const fetcher = typeof imageFetcher === 'function' ? imageFetcher : fetchSafeImageBuffer;
+
+    const downloaded = await runWithConcurrency(uncached, 7, async (entry) => {
+      const rem = downloadDeadline - Date.now();
+      if (rem <= 250) {
+        stats.rejected.push({ url: entry.url, reason: 'download_budget_exceeded' });
+        return null;
+      }
+      const dl = await fetcher(entry.url, {
+        refUrl,
+        maxBytes: VISION_MAX_IMAGE_BYTES,
+        timeoutMs: Math.min(VISION_FETCH_TIMEOUT_MS, rem),
+        deadlineMs: downloadDeadline,
+        acceptHeader: 'image/webp,image/jpeg,image/png,image/*;q=0.8'
+      });
+      if (!dl || !dl.ok || !dl.buffer) {
+        stats.rejected.push({ url: entry.url, reason: `download_failed:${(dl && dl.error) || 'error'}` });
+        return null;
+      }
+      if (dl.buffer.length > VISION_MAX_IMAGE_BYTES) {
+        stats.rejected.push({ url: entry.url, reason: 'image_too_large' });
+        return null;
+      }
+      const info = inspectImageBuffer(dl.buffer);
+      if (!info.ok) {
+        stats.rejected.push({ url: entry.url, reason: `precheck:${info.reason}` });
+        return null;
+      }
+      stats.downloaded++;
+      return {
+        origIdx: entry.origIdx,
+        url: entry.url,
+        mimeType: info.mimeType,
+        base64: dl.buffer.toString('base64')
+      };
+    });
+
+    const readyForVision = downloaded.filter(Boolean);
+
+    if (readyForVision.length > 0) {
+      const chunks = [];
+      for (let i = 0; i < readyForVision.length; i += chunkSize) {
+        chunks.push(readyForVision.slice(i, i + chunkSize));
+      }
+      visionAttempted = 0;
+      const cachedKeptCount = evaluated.filter(x => x.keep).length;
+      let runningKeptCount = cachedKeptCount;
+
+      for (let ci = 0; ci < chunks.length; ci++) {
+        // If we already have 4 verified interior/mural photos from chunk 1, skip extra chunks to save quota & latency
+        const highPriorityKept = evaluated.filter(x => x.keep && (x.kind === 'interior' || x.kind === 'mural')).length;
+        if (ci > 0 && (highPriorityKept >= 4 || (Date.now() > hardDeadline - 1800 && runningKeptCount > 0))) {
+          break;
+        }
+        const chunk = chunks[ci];
+        visionAttempted++;
+        stats.batchesSent = visionAttempted;
+        const res = await callGeminiVisionChunkWithFailover(chunk, cleanMode, apiKey, hardDeadline, geminiTransport);
+        if (res && res.ok && Array.isArray(res.verdicts)) {
+          visionSucceeded++;
+          chunk.forEach((item, idx) => {
+            const v = res.verdicts[idx] || { keep: false, kind: 'other', caption: '', wallScore: 0, reason: 'missing_verdict' };
+            setCachedVisionVerdict(item.url, cleanMode, v);
+            evaluated.push({ origIdx: item.origIdx, url: item.url, ...v });
+            if (v.keep) {
+              runningKeptCount++;
+            } else {
+              stats.rejected.push({ url: item.url, reason: v.reason });
+            }
+          });
+        } else {
+          const errReason = `vision_error:${(res && res.error) || 'failed'}`;
+          for (const item of chunk) {
+            stats.rejected.push({ url: item.url, reason: errReason });
+          }
+        }
+      }
+    }
+  }
+
+  // If vision was required & attempted, no cached kept photos exist, and EVERY vision batch failed -> never return unverified photos
+  const kept = evaluated.filter(x => x.keep);
+  if (kept.length === 0 && visionAttempted > 0 && visionSucceeded === 0 && stats.cacheHits === 0) {
+    return {
+      images: [],
+      imagesMeta: [],
+      imagesNote: 'Fotky nebylo možné ověřit AI',
+      stats
+    };
+  }
+
+  // Order: interior / mural first (rank 0), then exterior (rank 1); within same rank prefer higher wallScore, then original order
+  const kindRank = (k) => (k === 'interior' || k === 'mural') ? 0 : 1;
+  kept.sort((a, b) => {
+    const kr = kindRank(a.kind) - kindRank(b.kind);
+    if (kr !== 0) return kr;
+    if ((b.wallScore || 0) !== (a.wallScore || 0)) return (b.wallScore || 0) - (a.wallScore || 0);
+    return a.origIdx - b.origIdx;
+  });
+
+  const top = kept.slice(0, 4);
+  stats.kept = top.length;
+
+  const images = top.map(x => x.url);
+  const imagesMeta = top.map(x => ({
+    url: x.url,
+    kind: (x.kind === 'interior' || x.kind === 'exterior' || x.kind === 'mural') ? x.kind : (cleanMode === 'artist' ? 'mural' : 'interior'),
+    caption: String(x.caption || '').slice(0, 60)
+  }));
+
+  return {
+    images,
+    imagesMeta,
+    imagesNote: images.length > 0 ? '' : 'Na webu nebyly nalezeny fotky prostor',
+    stats
+  };
+}
+
 function buildHeuristicFallbackAi(p, aiErrorMsg) {
   const { lead, scrape, ares, suspicious } = p;
   const isArtist = lead.mode === 'artist';
@@ -2925,6 +3750,25 @@ async function enrichBatch(rawLeads) {
   const finalResults = new Array(rawLeads.length);
   const validPrepared = [];
 
+  // Limit concurrent per-lead Vision pipelines across large batches so we don't spike RPM/memory
+  let activeVisionLeads = 0;
+  const visionQueue = [];
+  const runLeadVisionLimited = (fn) => new Promise((resolve) => {
+    const exec = async () => {
+      activeVisionLeads++;
+      try {
+        resolve(await fn());
+      } catch {
+        resolve({ images: [], imagesMeta: [], imagesNote: 'Fotky nebylo možné ověřit AI', stats: { candidates: 0, downloaded: 0, kept: 0, cacheHits: 0, batchesSent: 0, rejected: [] } });
+      } finally {
+        activeVisionLeads--;
+        if (visionQueue.length > 0) visionQueue.shift()();
+      }
+    };
+    if (activeVisionLeads < 2) exec();
+    else visionQueue.push(exec);
+  });
+
   await Promise.all(rawLeads.map(async (rawLead, index) => {
     const itemStart = Date.now();
     const leadObj = (rawLead && typeof rawLead === 'object') ? rawLead : {};
@@ -2969,8 +3813,30 @@ async function enrichBatch(rawLeads) {
     };
 
     const scrape = suspicious
-      ? { scraped: false, finalUrl: '', ico: null, emails: [], directEmails: [], genericEmails: [], phones: [], instagram: '', facebook: '', images: [], title: '', textSnippet: '', error: 'sanitized_input' }
+      ? { scraped: false, finalUrl: '', ico: null, emails: [], directEmails: [], genericEmails: [], phones: [], instagram: '', facebook: '', images: [], imagesMeta: [], imagesNote: 'Na webu nebyly nalezeny fotky prostor', imageCandidates: [], title: '', textSnippet: '', error: 'sanitized_input' }
       : await scrapeWebsite(baseLead);
+
+    // Launch Vision verification immediately in parallel with ARES + batch AI text scoring (hard cap ~12s)
+    const visionPromise = suspicious
+      ? Promise.resolve({ images: [], imagesMeta: [], imagesNote: 'Na webu nebyly nalezeny fotky prostor', stats: { candidates: 0, downloaded: 0, kept: 0, cacheHits: 0, batchesSent: 0, rejected: [] } })
+      : runLeadVisionLimited(() => {
+          const fallbackTimer = new Promise((resolve) => setTimeout(() => resolve({
+            images: [],
+            imagesMeta: [],
+            imagesNote: 'Fotky nebylo možné ověřit AI',
+            stats: { candidates: (scrape.imageCandidates || []).length, downloaded: 0, kept: 0, cacheHits: 0, batchesSent: 0, rejected: [{ url: '*', reason: 'hard_timeout_12s' }] }
+          }), VISION_STEP_BUDGET_MS + 400));
+
+          return Promise.race([
+            verifyCandidateImagesWithVision(scrape.imageCandidates || [], {
+              mode: cleanMode,
+              refUrl: scrape.finalUrl || baseLead.website || scrape.instagram || scrape.facebook || '',
+              apiKey: savedApiKey,
+              budgetMs: VISION_STEP_BUDGET_MS
+            }),
+            fallbackTimer
+          ]);
+        });
 
     const ares = suspicious
       ? { found: false, ico: null, obchodniJmeno: null, pravniFormaKod: null, pravniForma: null, isPublic: false, isPublicInstitution: false, sidlo: null, aresUrl: null, justiceUrl: null, error: null }
@@ -2989,6 +3855,7 @@ async function enrichBatch(rawLeads) {
       preMs: Date.now() - itemStart,
       lead: baseLead,
       scrape,
+      visionPromise,
       ares,
       suspicious
     });
@@ -3048,11 +3915,21 @@ Pravidla:
 Vstup:\n${JSON.stringify(compactInput)}`;
 
     const aiStart = Date.now();
-    const gemOut = await callGeminiBatchWithFailover(prompt, group.length, savedApiKey);
+    const [gemOut, visionOuts] = await Promise.all([
+      callGeminiBatchWithFailover(prompt, group.length, savedApiKey),
+      Promise.all(group.map(p => p.visionPromise))
+    ]);
     const aiShareMs = Math.round((Date.now() - aiStart) / Math.max(1, group.length));
     const totalElapsedSec = Math.max(0.2, +((Date.now() - batchStart) / 1000 / Math.max(1, validPrepared.length)).toFixed(1));
 
     group.forEach((p, idx) => {
+      const vOut = visionOuts[idx] || { images: [], imagesMeta: [], imagesNote: 'Fotky nebylo možné ověřit AI', stats: null };
+      p.scrape.images = Array.isArray(vOut.images) ? vOut.images : [];
+      p.scrape.imagesMeta = Array.isArray(vOut.imagesMeta) ? vOut.imagesMeta : [];
+      p.scrape.imagesNote = String(vOut.imagesNote || '');
+      if (vOut.stats) p.scrape.imagesStats = vOut.stats;
+      delete p.scrape.imageCandidates;
+
       const a = gemOut.aiMap.get(idx);
       const durationMs = Math.max(50, Math.round(p.preMs + aiShareMs));
       const elapsedSec = Math.max(0.1, +(durationMs / 1000).toFixed(1)) || totalElapsedSec;
@@ -3214,7 +4091,13 @@ function buildRegisteredRecordFromInput(rawRec, fallbackSavedAt) {
     legalForm: String(rawRec.legalForm || ''),
     justiceUrl: String(rawRec.justiceUrl || ''),
     googleMapsUrl: String(rawRec.googleMapsUrl || ''),
-    images: normalizeImageList(rawRec.images, rawRec.photo || rawRec.foto),
+    images: (() => {
+      return normalizeImageList(rawRec.images, rawRec.photo || rawRec.foto);
+    })(),
+    imagesMeta: (() => {
+      const imgs = normalizeImageList(rawRec.images, rawRec.photo || rawRec.foto);
+      return normalizeImagesMetaList(rawRec.imagesMeta || (rawRec.scrape && rawRec.scrape.imagesMeta), imgs);
+    })(),
     emailSubject: String(rawRec.emailSubject || ''),
     emailBody: String(rawRec.emailBody || ''),
     callOpener: String(rawRec.callOpener || '')
@@ -3609,6 +4492,9 @@ const server = http.createServer(async (req, res) => {
       const phones = Array.from(new Set([...(sc.phones || []), ...(ld.phone ? [ld.phone] : [])].filter(Boolean))).join(', ');
       const savedAt = formatPragueTimestamp();
 
+      const normImages = normalizeImageList(sc.images || ld.images || item.images, item.photo || ld.photo);
+      const normImagesMeta = normalizeImagesMetaList(sc.imagesMeta || ld.imagesMeta || item.imagesMeta, normImages);
+
       const newRec = {
         key: nk,
         domainKey: dk,
@@ -3636,7 +4522,8 @@ const server = http.createServer(async (req, res) => {
         legalForm: ar.pravniForma || '',
         justiceUrl: ar.justiceUrl || '',
         googleMapsUrl: item.googleMapsUrl || ld.googleMapsUrl || '',
-        images: normalizeImageList(sc.images || ld.images || item.images, item.photo || ld.photo),
+        images: normImages,
+        imagesMeta: normImagesMeta,
         emailSubject: ai.cold_email_subject || '',
         emailBody: ai.cold_email_body || '',
         callOpener: ai.cold_call_opener || ''
@@ -3691,9 +4578,33 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Legaly Lead Finder (Cloud) running on port ${PORT} (DATA_DIR=${DATA_DIR})`);
-  if (savedApiKey) {
-    resolveWorkingGeminiModel(savedApiKey).catch(() => {});
-  }
-});
+if (require.main === module) {
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Legaly Lead Finder (Cloud) running on port ${PORT} (DATA_DIR=${DATA_DIR})`);
+    if (savedApiKey) {
+      resolveWorkingGeminiModel(savedApiKey).catch(() => {});
+    }
+  });
+}
+
+module.exports = {
+  server,
+  extractImagesFromHtml,
+  discoverGalleryUrls,
+  isLikelyPhotoUrl,
+  parseBestSrcsetUrl,
+  parseBestSrcsetEntry,
+  inspectImageBuffer,
+  fetchSafeImageBuffer,
+  validatePublicHttpUrl,
+  verifyCandidateImagesWithVision,
+  parseVisionVerdicts,
+  buildVisionPrompt,
+  getCachedVisionVerdict,
+  setCachedVisionVerdict,
+  clearVisionCache,
+  visionVerdictCache,
+  normalizeImageList,
+  normalizeImagesMetaList,
+  buildRegisteredRecordFromInput
+};
