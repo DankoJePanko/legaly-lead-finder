@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Legály — Lead Finder</title>
+  <link rel="icon" type="image/png" href="/logo-icon.png" />
   <style>
     :root,
     [data-theme="light"] {
@@ -229,18 +230,17 @@
       color: var(--text);
     }
 
-    .brand-mark {
-      width: 34px;
-      height: 34px;
-      border-radius: 9px;
-      background: linear-gradient(135deg, #ea580c, #dc2626);
-      color: #ffffff;
-      font-weight: 800;
-      font-size: 1rem;
-      display: grid;
-      place-items: center;
-      box-shadow: var(--shadow-xs);
+    .brand-logo {
+      width: 38px;
+      height: 38px;
+      object-fit: contain;
       flex-shrink: 0;
+      filter: drop-shadow(0 2px 6px rgba(0, 127, 244, 0.22));
+      transition: transform 0.2s ease;
+    }
+
+    .brand:hover .brand-logo {
+      transform: scale(1.06);
     }
 
     .brand-title {
@@ -248,6 +248,9 @@
       font-weight: 800;
       letter-spacing: -0.02em;
       line-height: 1.2;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
     }
 
     .brand-sub {
@@ -432,17 +435,31 @@
     }
 
     .key-pill {
-      min-height: 36px;
-      padding: 0 11px;
+      min-height: 40px;
+      padding: 0 12px;
       border-radius: 999px;
-      font-size: 0.78rem;
-      font-weight: 650;
+      font-size: 0.8rem;
+      font-weight: 700;
       display: inline-flex;
       align-items: center;
       gap: 6px;
       background: var(--score-high-bg);
       color: var(--score-high-fg);
       border: 1px solid var(--score-high-border);
+      cursor: pointer;
+      transition: filter 0.15s ease, border-color 0.15s ease;
+    }
+
+    .key-pill:hover {
+      filter: brightness(0.96);
+    }
+
+    .key-pill.is-readonly {
+      cursor: default;
+    }
+
+    .key-pill.is-readonly:hover {
+      filter: none;
     }
 
     .key-form {
@@ -476,35 +493,162 @@
 
     .link-btn:hover { color: var(--text); }
 
-    /* Help Popover (?) */
-    .help-popover {
-      position: absolute;
-      top: calc(100% + 8px);
-      right: 0;
-      z-index: 350;
-      width: min(340px, calc(100vw - 24px));
-      background: var(--surface);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-card);
-      box-shadow: var(--shadow-lg);
-      padding: var(--sp-4);
+    /* Interactive Spotlight Tutorial Overlay (?) */
+    .tutorial-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 9700;
       display: none;
     }
 
-    .help-popover.open {
+    .tutorial-overlay.open {
       display: block;
     }
 
-    .help-head {
+    .tutorial-backdrop-click {
+      position: fixed;
+      inset: 0;
+      background: transparent;
+    }
+
+    .tutorial-spotlight {
+      position: fixed;
+      border-radius: 14px;
+      box-shadow: 0 0 0 9999px rgba(8, 12, 20, 0.72), 0 0 0 2px var(--accent), 0 0 24px rgba(234, 88, 12, 0.35);
+      pointer-events: none;
+      transition: top 0.24s ease, left 0.24s ease, width 0.24s ease, height 0.24s ease;
+    }
+
+    .tutorial-spotlight.no-target {
+      top: 50% !important;
+      left: 50% !important;
+      width: 0 !important;
+      height: 0 !important;
+      box-shadow: 0 0 0 9999px rgba(8, 12, 20, 0.76);
+    }
+
+    .tutorial-card {
+      position: fixed;
+      z-index: 9710;
+      width: min(410px, calc(100vw - 24px));
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      padding: 18px 20px;
+      box-shadow: var(--shadow-lg);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: top 0.2s ease, left 0.2s ease;
+    }
+
+    .tut-top-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: var(--sp-3);
+      gap: 8px;
     }
 
-    .help-head h2 {
-      font-size: 0.92rem;
+    .tut-top-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tut-step-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+      font-size: 0.74rem;
       font-weight: 750;
+    }
+
+    .tut-mode-toggle {
+      min-height: 30px;
+      padding: 0 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-secondary);
+      font-size: 0.75rem;
+      font-weight: 650;
+      cursor: pointer;
+    }
+
+    .tut-mode-toggle:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+
+    .tut-mode-toggle.active {
+      background: var(--info-bg);
+      color: var(--info-fg);
+      border-color: var(--info-border);
+    }
+
+    .tut-title {
+      font-size: 1.02rem;
+      font-weight: 800;
+      line-height: 1.3;
+      color: var(--text);
+    }
+
+    .tut-desc {
+      font-size: 0.87rem;
+      line-height: 1.55;
+      color: var(--text-secondary);
+    }
+
+    .tut-desc strong {
+      color: var(--text);
+    }
+
+    .tut-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+
+    .tut-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tut-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      border: none;
+      padding: 0;
+      background: var(--border-strong);
+      cursor: pointer;
+      transition: transform 0.15s ease, background-color 0.15s ease, width 0.15s ease;
+    }
+
+    .tut-dot.active {
+      width: 22px;
+      background: var(--accent);
+    }
+
+    .tut-nav-btns {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tut-nav-btns .btn {
+      min-height: 36px;
+      padding: 0 12px;
+      font-size: 0.82rem;
     }
 
     .kbd-list {
@@ -538,7 +682,7 @@
       box-shadow: 0 1px 0 var(--border);
     }
 
-    /* Compact Sticky Filter & Search Panel */
+    /* Unified Elevated Command Search Bar (Bar 2) */
     .sticky-controls-wrap {
       background: var(--bg);
       border-bottom: 1px solid var(--border);
@@ -553,88 +697,313 @@
     }
 
     .filter-panel {
-      padding: var(--sp-3) 0;
+      padding: 12px 0 10px;
       display: flex;
       flex-direction: column;
-      gap: var(--sp-2);
+      gap: 10px;
     }
 
-    .controls-grid {
+    .search-command-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 12px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .command-row {
       display: flex;
       flex-wrap: wrap;
-      align-items: flex-end;
-      gap: var(--sp-2);
+      align-items: center;
+      gap: 8px;
     }
 
-    .field {
+    .cmd-segment-group {
       display: flex;
-      flex-direction: column;
-      gap: 4px;
-      min-width: 132px;
-      flex: 1 1 140px;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      flex: 1 1 560px;
+      min-width: 0;
     }
 
-    .field-sm {
-      flex: 0 1 136px;
-      min-width: 118px;
+    .cmd-field {
+      display: flex;
+      align-items: center;
+      gap: 0;
+      position: relative;
+      min-width: 0;
     }
 
-    .field-search {
-      flex: 1.5 1 220px;
+    .cmd-city {
+      flex: 0 1 178px;
+      min-width: 140px;
+    }
+
+    .cmd-seg {
+      flex: 0 1 255px;
+      min-width: 185px;
+    }
+
+    .cmd-query {
+      flex: 1.5 1 230px;
       min-width: 190px;
     }
 
-    .field label {
-      font-size: 0.73rem;
-      font-weight: 700;
-      color: var(--muted);
-      letter-spacing: 0.03em;
-      text-transform: uppercase;
-    }
-
-    .field select,
-    .search-input-wrap input {
-      min-height: 40px;
-      width: 100%;
-      background: var(--surface);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      padding: 0 12px;
-      font-size: 0.88rem;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
-    }
-
-    .field select:hover,
-    .search-input-wrap input:hover {
-      border-color: var(--border-strong);
-    }
-
-    .search-input-wrap {
-      position: relative;
-      display: flex;
-      align-items: center;
-    }
-
-    .search-input-wrap .search-icon {
+    .cmd-prefix-icon {
       position: absolute;
       left: 11px;
       color: var(--muted);
       pointer-events: none;
       display: grid;
       place-items: center;
+      font-size: 0.9rem;
     }
 
-    .search-input-wrap input {
-      padding-left: 34px;
-      padding-right: 38px;
+    .cmd-field select,
+    .cmd-field input {
+      min-height: 42px;
+      width: 100%;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 0 12px 0 34px;
+      font-size: 0.88rem;
+      font-weight: 550;
+      transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .cmd-field select:hover,
+    .cmd-field input:hover {
+      border-color: var(--border-strong);
+      background: var(--surface);
+    }
+
+    .cmd-field select:focus,
+    .cmd-field input:focus {
+      background: var(--surface);
+    }
+
+    .cmd-query input {
+      padding-right: 36px;
+    }
+
+    .cmd-right-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+      position: relative;
+      flex-shrink: 0;
+    }
+
+    .opts-btn {
+      min-height: 42px;
+      padding: 0 11px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-secondary);
+      font-size: 0.84rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .opts-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .opts-popover {
+      position: absolute;
+      top: calc(100% + 8px);
+      right: 0;
+      z-index: 320;
+      width: 284px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-lg);
+      padding: 14px 15px;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .opts-popover.open {
+      display: flex;
+    }
+
+    .opts-popover label {
+      font-size: 0.72rem;
+      font-weight: 750;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .limit-presets-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .limit-preset-btn {
+      min-height: 36px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .limit-preset-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    .limit-preset-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent-border);
+    }
+
+    .custom-limit-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .custom-limit-row input[type="number"] {
+      flex: 1;
+      min-height: 38px;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0 10px;
+      font-size: 0.88rem;
+      font-weight: 650;
+    }
+
+    .custom-limit-row .btn {
+      min-height: 38px;
+      padding: 0 12px;
+      font-size: 0.82rem;
+    }
+
+    .opts-hint {
+      font-size: 0.74rem;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    /* Contextual Subsegment Quick-Chips */
+    .subsegment-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-bottom: 1px;
+    }
+
+    .subsegment-row::-webkit-scrollbar {
+      display: none;
+    }
+
+    .subseg-label {
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+      margin-right: 2px;
+      flex-shrink: 0;
+    }
+
+    .subseg-chip {
+      min-height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-secondary);
+      font-size: 0.78rem;
+      font-weight: 620;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .subseg-chip:hover {
+      border-color: var(--border-strong);
+      color: var(--text);
+      background: var(--surface-hover);
+    }
+
+    .subseg-chip.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent-border);
+      font-weight: 700;
+    }
+
+    /* Quick Inline Filter Search in Tabs Bar */
+    .inline-filter-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      width: 210px;
+      max-width: 100%;
+    }
+
+    .inline-filter-wrap .search-icon {
+      position: absolute;
+      left: 10px;
+      color: var(--muted);
+      pointer-events: none;
+      display: grid;
+      place-items: center;
+    }
+
+    .inline-filter-wrap input {
+      min-height: 36px;
+      width: 100%;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 0 32px 0 31px;
+      font-size: 0.82rem;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .inline-filter-wrap input:hover,
+    .inline-filter-wrap input:focus {
+      background: var(--surface);
+      border-color: var(--border-strong);
     }
 
     .search-clear {
       position: absolute;
       right: 4px;
-      width: 32px;
-      height: 32px;
+      width: 28px;
+      height: 28px;
       border: none;
       border-radius: 6px;
       background: transparent;
@@ -642,6 +1011,7 @@
       cursor: pointer;
       display: none;
       place-items: center;
+      font-size: 0.78rem;
     }
 
     .search-clear.visible {
@@ -653,10 +1023,212 @@
       color: var(--text);
     }
 
+    .tabs-right-cluster {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-left: auto;
+    }
+
+    .attr-filter-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .attr-toggle-btn {
+      min-height: 36px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-secondary);
+      font-size: 0.79rem;
+      font-weight: 650;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .attr-toggle-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .attr-toggle-btn.active {
+      background: var(--info-bg);
+      color: var(--info-fg);
+      border-color: var(--info-border);
+      font-weight: 700;
+    }
+
     .btn-run {
-      min-height: 40px;
-      padding: 0 20px;
+      min-height: 42px;
+      padding: 0 22px;
       flex-shrink: 0;
+    }
+
+    /* Quick 1-click Outreach Mail Chip */
+    .contact-chip.chip-outreach {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+
+    .contact-chip.chip-outreach .chip-link {
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    .contact-chip.chip-outreach .chip-link:hover {
+      background: transparent;
+      filter: brightness(0.9);
+      color: var(--accent-hover);
+    }
+
+    /* Load More Bar */
+    .load-more-wrap {
+      display: none;
+      justify-content: center;
+      align-items: center;
+      padding: 20px 0 6px;
+    }
+
+    .load-more-wrap.visible {
+      display: flex;
+    }
+
+    .btn-load-more {
+      min-height: 44px;
+      padding: 0 24px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.9rem;
+      font-weight: 700;
+      box-shadow: var(--shadow-xs);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .btn-load-more:hover:not(:disabled) {
+      background: var(--surface-hover);
+      border-color: var(--accent);
+      color: var(--accent);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .btn-load-more:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    /* Mini CRM Controls (Registered Tab) */
+    .crm-filter-bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .crm-pill {
+      min-height: 34px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-secondary);
+      font-size: 0.79rem;
+      font-weight: 650;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .crm-pill:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+
+    .crm-pill.active {
+      background: var(--text);
+      color: var(--surface);
+      border-color: var(--text);
+    }
+
+    .crm-pill .crm-cnt {
+      font-size: 0.72rem;
+      opacity: 0.78;
+      font-weight: 700;
+    }
+
+    .crm-status-select {
+      min-height: 34px;
+      padding: 0 8px;
+      border-radius: 8px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    .crm-status-select.st-new {
+      background: var(--score-low-bg);
+      color: var(--score-low-fg);
+      border-color: var(--score-low-border);
+    }
+    .crm-status-select.st-contacted {
+      background: var(--info-bg);
+      color: var(--info-fg);
+      border-color: var(--info-border);
+    }
+    .crm-status-select.st-replied {
+      background: var(--purple-bg);
+      color: var(--purple-fg);
+      border-color: var(--purple-border);
+    }
+    .crm-status-select.st-meeting {
+      background: var(--score-mid-bg);
+      color: var(--score-mid-fg);
+      border-color: var(--score-mid-border);
+    }
+    .crm-status-select.st-closed {
+      background: var(--score-high-bg);
+      color: var(--score-high-fg);
+      border-color: var(--score-high-border);
+    }
+
+    .crm-note-input {
+      min-height: 34px;
+      width: 100%;
+      min-width: 150px;
+      max-width: 240px;
+      padding: 0 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 0.79rem;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .crm-note-input:hover,
+    .crm-note-input:focus {
+      background: var(--surface);
+      border-color: var(--border-strong);
     }
 
     /* Progress Bar */
@@ -697,6 +1269,34 @@
       font-size: 0.8rem;
       color: var(--text-secondary);
       font-weight: 600;
+      flex-wrap: wrap;
+    }
+
+    .progress-meta-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .btn-stop-search {
+      min-height: 30px;
+      padding: 0 11px;
+      border-radius: 7px;
+      border: 1px solid var(--danger-border);
+      background: var(--danger-bg);
+      color: var(--danger-fg);
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .btn-stop-search:hover:not(:disabled) {
+      filter: brightness(0.95);
+    }
+
+    .btn-stop-search:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
     }
 
     /* Sticky Tabs Bar + Density Toggle */
@@ -2130,8 +2730,24 @@
       [data-density="compact"] .photo-thumb {
         width: 100px;
       }
-      .btn-run {
+      .cmd-right-actions {
         width: 100%;
+        margin-left: 0;
+      }
+      .cmd-right-actions .btn-run {
+        flex: 1;
+      }
+      .tabs-right-cluster {
+        width: 100%;
+        margin-left: 0;
+        justify-content: space-between;
+      }
+      .inline-filter-wrap {
+        width: 100%;
+        flex: 1 1 180px;
+      }
+      .btn-run {
+        width: auto;
       }
       .bulk-summary {
         display: none;
@@ -2174,7 +2790,7 @@
     <div class="container topbar-inner">
       <div class="topbar-left">
         <div class="brand">
-          <div class="brand-mark" aria-hidden="true">L</div>
+          <img class="brand-logo" src="/logo-icon.png" alt="Legály logo" width="38" height="38" />
           <div>
             <div class="brand-title">Legály Lead Finder</div>
             <span class="brand-sub">B2B prostory &amp; mural umělci</span>
@@ -2185,6 +2801,10 @@
           <button type="button" class="mode-tab active" id="modeBusiness" role="tab" aria-selected="true">Firmy</button>
           <button type="button" class="mode-tab" id="modeArtist" role="tab" aria-selected="false">Umělci</button>
         </div>
+
+        <button type="button" class="btn-icon" id="helpBtn" aria-label="Interaktivní průvodce a nápověda (?)" aria-expanded="false" aria-controls="tutorialOverlay" title="Interaktivní průvodce (?)">
+          <span aria-hidden="true" style="font-weight:800;">?</span>
+        </button>
       </div>
 
       <div class="topbar-right">
@@ -2192,9 +2812,8 @@
           <span class="tag t-mid" id="keyWakeBadge" style="display:none;">⏳ Server se probouzí</span>
           <button type="button" class="btn btn-ghost" id="keyRetryBtn" style="display:none;">Zkusit znovu</button>
           <button type="button" class="btn btn-ghost" id="keyShareBtn" style="display:none;">Sdílet odkaz</button>
-          <span class="key-pill" id="keyReadyPill" style="display:none;"><span class="status-dot" aria-hidden="true"></span><span id="keyReadyText">AI připraveno</span><span class="model-suffix" id="keyModelSuffix"></span></span>
+          <button type="button" class="key-pill" id="keyReadyPill" style="display:none;" title="AI připraveno"><span class="status-dot" aria-hidden="true"></span><span id="keyReadyText">AI</span></button>
           <span class="tag t-mid" id="keyMissingRemote" style="display:none;">Chybí GEMINI_API_KEY na serveru</span>
-          <button type="button" class="link-btn" id="keyEditBtn" style="display:none;">Klíč</button>
           <div class="key-form" id="keyFormWrap" style="display:none;">
             <input type="password" id="apiKeyInput" placeholder="Gemini API klíč (AIza…)" aria-label="Gemini API klíč" />
             <button type="button" class="btn btn-primary" id="keySaveBtn">Uložit</button>
@@ -2207,107 +2826,101 @@
           <span id="headerSyncLabel">Připojit tabulku</span>
         </button>
 
-        <button type="button" class="btn-icon" id="helpBtn" aria-label="Klávesové zkratky (?)" aria-expanded="false" aria-controls="helpPopover" title="Klávesové zkratky (?)">
-          <span aria-hidden="true" style="font-weight:800;">?</span>
-        </button>
-
         <button type="button" class="btn-icon" id="themeToggleBtn" aria-label="Přepnout světlý a tmavý motiv" title="Přepnout světlý / tmavý motiv">
           <span id="themeToggleIcon" aria-hidden="true">◐</span>
         </button>
-
-        <!-- Keyboard Shortcuts Help Popover -->
-        <div class="help-popover" id="helpPopover" role="dialog" aria-label="Klávesové zkratky">
-          <div class="help-head">
-            <h2>Klávesové zkratky</h2>
-            <button type="button" class="btn-icon" id="helpCloseBtn" aria-label="Zavřít nápovědu" style="min-width:32px;min-height:32px;">✕</button>
-          </div>
-          <div class="kbd-list">
-            <div class="kbd-row"><span>Hledat / filtrovat v seznamu</span><kbd>/</kbd></div>
-            <div class="kbd-row"><span>Další / předchozí karta</span><span><kbd>j</kbd> <kbd>k</kbd></span></div>
-            <div class="kbd-row"><span>Zaevidovat vybranou kartu</span><kbd>r</kbd></div>
-            <div class="kbd-row"><span>Odložit vybranou kartu</span><kbd>d</kbd></div>
-            <div class="kbd-row"><span>Zobrazit tuto nápovědu</span><kbd>?</kbd></div>
-            <div class="kbd-row"><span>Zavřít okno / zrušit výběr</span><kbd>Esc</kbd></div>
-          </div>
-        </div>
       </div>
     </div>
   </header>
 
-  <!-- Sticky Filter/Search Panel + Sticky View Tabs -->
+  <!-- Sticky Command Search Bar + Unified Results Toolbar -->
   <div class="sticky-controls-wrap">
-    <section class="container filter-panel" aria-label="Vyhledávání a parametry">
-      <div class="controls-grid">
-        <div class="field">
-          <label for="citySelect">Město / region</label>
-          <select id="citySelect">
-            <option value="Ostrava">Ostrava</option>
-            <option value="Karviná">Karviná</option>
-            <option value="Havířov">Havířov</option>
-            <option value="Frýdek-Místek">Frýdek-Místek</option>
-            <option value="Opava">Opava</option>
-            <option value="Třinec">Třinec</option>
-            <option value="Nový Jičín">Nový Jičín</option>
-            <option value="Bohumín">Bohumín</option>
-            <option value="Orlová">Orlová</option>
-            <option value="Kopřivnice">Kopřivnice</option>
-            <option value="Český Těšín">Český Těšín</option>
-          </select>
-        </div>
+    <section class="container filter-panel" aria-label="Vyhledávání nových leadů">
+      <div class="search-command-card">
+        <div class="command-row">
+          <div class="cmd-segment-group">
+            <div class="cmd-field cmd-city">
+              <span class="cmd-prefix-icon" aria-hidden="true">📍</span>
+              <label for="citySelect" class="sr-only">Město / region</label>
+              <select id="citySelect" aria-label="Město nebo region">
+                <option value="Ostrava">Ostrava</option>
+                <option value="Karviná">Karviná</option>
+                <option value="Havířov">Havířov</option>
+                <option value="Frýdek-Místek">Frýdek-Místek</option>
+                <option value="Opava">Opava</option>
+                <option value="Třinec">Třinec</option>
+                <option value="Nový Jičín">Nový Jičín</option>
+                <option value="Bohumín">Bohumín</option>
+                <option value="Orlová">Orlová</option>
+                <option value="Kopřivnice">Kopřivnice</option>
+                <option value="Český Těšín">Český Těšín</option>
+              </select>
+            </div>
 
-        <div class="field" id="segmentField">
-          <label for="segmentSelect">Segment</label>
-          <select id="segmentSelect">
-            <option value="gastro">Gastro &amp; hospitality (kavárny, hotely)</option>
-            <option value="health">Zdravotnictví (kliniky, ordinace)</option>
-            <option value="lifestyle">Lifestyle (tattoo, fitness, beauty)</option>
-            <option value="office">Firmy &amp; kanceláře</option>
-          </select>
-        </div>
+            <div class="cmd-field cmd-seg" id="segmentField">
+              <span class="cmd-prefix-icon" aria-hidden="true">🏷️</span>
+              <label for="segmentSelect" class="sr-only">Segment</label>
+              <select id="segmentSelect" aria-label="Segment podnikání">
+                <option value="gastro">Gastro &amp; hospitality</option>
+                <option value="health">Zdravotnictví &amp; kliniky</option>
+                <option value="lifestyle">Lifestyle (fitness, tattoo, beauty)</option>
+                <option value="office">Firmy &amp; kanceláře</option>
+              </select>
+            </div>
 
-        <div class="field field-sm">
-          <label for="minScoreSelect">Min. skóre</label>
-          <select id="minScoreSelect">
-            <option value="6" selected>Relevantní (6+)</option>
-            <option value="8">TOP leady (8+)</option>
-            <option value="1">Vše (1–10)</option>
-          </select>
-        </div>
+            <div class="cmd-field cmd-query">
+              <span class="cmd-prefix-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              </span>
+              <label for="customQueryInput" class="sr-only">Upřesnění nebo klíčové slovo</label>
+              <input type="text" id="customQueryInput" placeholder="Upřesnit: kavárna, boutique hotel, pivovar…" maxlength="80" autocomplete="off" />
+              <button type="button" class="search-clear" id="customQueryClearBtn" aria-label="Vymazat upřesnění">✕</button>
+            </div>
+          </div>
 
-        <div class="field field-sm">
-          <label for="limitSelect">Limit</label>
-          <select id="limitSelect">
-            <option value="5">5 leadů</option>
-            <option value="10" selected>10 leadů</option>
-            <option value="20">20 leadů</option>
-          </select>
-        </div>
+          <div class="cmd-right-actions">
+            <button type="button" class="opts-btn" id="searchOptsBtn" aria-expanded="false" aria-controls="searchOptsPopover" title="Nastavit počet hledaných leadů">
+              <span aria-hidden="true">🎯</span><span id="searchOptsLabel">10 leadů</span><span aria-hidden="true" style="font-size:0.7rem;opacity:0.7;">▾</span>
+            </button>
+            <div class="opts-popover" id="searchOptsPopover" role="dialog" aria-label="Nastavení počtu hledaných leadů">
+              <label for="customLimitInput">Počet hledaných leadů</label>
+              <div class="limit-presets-grid" id="limitPresetsGrid">
+                <button type="button" class="limit-preset-btn" data-limit-preset="5">5</button>
+                <button type="button" class="limit-preset-btn active" data-limit-preset="10">10</button>
+                <button type="button" class="limit-preset-btn" data-limit-preset="15">15</button>
+                <button type="button" class="limit-preset-btn" data-limit-preset="25">25</button>
+                <button type="button" class="limit-preset-btn" data-limit-preset="40">40</button>
+                <button type="button" class="limit-preset-btn" data-limit-preset="60">60</button>
+              </div>
+              <label for="customLimitInput" style="margin-top:2px;">Vlastní počet (1–100)</label>
+              <div class="custom-limit-row">
+                <input type="number" id="customLimitInput" min="1" max="100" step="1" value="10" aria-label="Vlastní počet hledaných leadů (1 až 100)" />
+                <button type="button" class="btn btn-secondary" id="applyCustomLimitBtn">Nastavit</button>
+              </div>
+              <div class="opts-hint">Další záznamy můžeš kdykoli doplnit tlačítkem <strong>+ Načíst další</strong> pod výsledky.</div>
+            </div>
 
-        <button type="button" class="btn btn-primary btn-run" id="btnRun">Najít leady</button>
-
-        <div class="field field-search">
-          <label for="searchInput">Rychlý filtr</label>
-          <div class="search-input-wrap">
-            <span class="search-icon" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-            </span>
-            <input type="search" id="searchInput" placeholder="Filtrovat název, adresu, web… (/)" autocomplete="off" aria-label="Filtrovat zobrazené výsledky" />
-            <button type="button" class="search-clear" id="searchClearBtn" aria-label="Vymazat text filtru">✕</button>
+            <button type="button" class="btn btn-primary btn-run" id="btnRun">Najít leady</button>
           </div>
         </div>
+
+        <div class="subsegment-row" id="subsegmentChips" role="group" aria-label="Rychlá upřesnění podsegmentu"></div>
       </div>
 
       <div class="progress-bar-wrap" id="progressWrap" role="status" aria-live="polite">
         <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
         <div class="progress-meta">
           <span id="progressText">Hledám…</span>
-          <span id="progressCount">0 / 0</span>
+          <div class="progress-meta-right">
+            <span id="progressCount">0 / 0</span>
+            <button type="button" class="btn-stop-search" id="btnStopSearch">Zastavit</button>
+          </div>
         </div>
       </div>
     </section>
 
     <div class="tabs-bar-wrap">
-      <nav class="container tabs-bar" aria-label="Zobrazení výsledků">
+      <nav class="container tabs-bar" aria-label="Zobrazení a filtrování výsledků">
         <div class="view-tabs" id="filterChips" role="tablist">
           <button type="button" class="view-tab active" role="tab" aria-selected="true" data-view="min6">
             <span>Relevantní</span><span class="tab-count" id="cntMin6">0</span>
@@ -2326,9 +2939,24 @@
           </button>
         </div>
 
-        <div class="density-switch" role="group" aria-label="Hustota zobrazení">
-          <button type="button" class="density-btn active" id="densityComfortable" aria-pressed="true">Pohodlné</button>
-          <button type="button" class="density-btn" id="densityCompact" aria-pressed="false">Kompaktní</button>
+        <div class="tabs-right-cluster">
+          <div class="attr-filter-group" id="attrFilterGroup">
+            <button type="button" class="attr-toggle-btn" id="filterHasPhotosBtn" aria-pressed="false" title="Zobrazit pouze leady s ověřenými fotkami prostor">📷 S fotkami</button>
+            <button type="button" class="attr-toggle-btn" id="filterHasEmailBtn" aria-pressed="false" title="Zobrazit pouze leady s nalezeným e-mailem">✉️ S e-mailem</button>
+          </div>
+
+          <div class="inline-filter-wrap">
+            <span class="search-icon" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            </span>
+            <input type="search" id="searchInput" placeholder="Filtrovat výsledky (/)" autocomplete="off" aria-label="Filtrovat zobrazené výsledky" />
+            <button type="button" class="search-clear" id="searchClearBtn" aria-label="Vymazat text filtru">✕</button>
+          </div>
+
+          <div class="density-switch" role="group" aria-label="Hustota zobrazení">
+            <button type="button" class="density-btn active" id="densityComfortable" aria-pressed="true">Pohodlné</button>
+            <button type="button" class="density-btn" id="densityCompact" aria-pressed="false">Kompaktní</button>
+          </div>
         </div>
       </nav>
     </div>
@@ -2342,6 +2970,10 @@
     </div>
 
     <div class="lead-grid single-col" id="leadList"></div>
+
+    <div class="load-more-wrap" id="loadMoreWrap">
+      <button type="button" class="btn-load-more" id="btnLoadMore">+ Načíst dalších 10 leadů</button>
+    </div>
   </main>
 
   <!-- Sticky Bulk Export Bar -->
@@ -2444,6 +3076,46 @@
     </div>
   </div>
 
+  <!-- Interactive Spotlight Tutorial Overlay (?) -->
+  <div class="tutorial-overlay" id="tutorialOverlay">
+    <div class="tutorial-backdrop-click" id="tutBackdropClick"></div>
+    <div class="tutorial-spotlight" id="tutorialSpotlight" aria-hidden="true"></div>
+    <div class="tutorial-card" id="tutorialCard" role="dialog" aria-modal="true" aria-labelledby="tutTitle">
+      <div class="tut-top-row">
+        <div class="tut-top-left">
+          <span class="tut-step-badge" id="tutStepBadge">Krok 1 z 5</span>
+          <button type="button" class="tut-mode-toggle" id="tutModeToggleBtn">⌨️ Zkratky</button>
+        </div>
+        <button type="button" class="btn-icon" id="tutCloseBtn" aria-label="Zavřít průvodce (Esc)" style="min-width:32px;min-height:32px;">✕</button>
+      </div>
+
+      <div id="tutTourBody">
+        <h2 class="tut-title" id="tutTitle"></h2>
+        <p class="tut-desc" id="tutDesc" style="margin-top:6px;"></p>
+      </div>
+
+      <div id="tutShortcutsBody" style="display:none;">
+        <h2 class="tut-title" style="margin-bottom:10px;">Klávesové zkratky</h2>
+        <div class="kbd-list">
+          <div class="kbd-row"><span>Filtrovat zobrazené výsledky</span><kbd>/</kbd></div>
+          <div class="kbd-row"><span>Další / předchozí karta</span><span><kbd>j</kbd> <kbd>k</kbd></span></div>
+          <div class="kbd-row"><span>Zaevidovat vybranou kartu</span><kbd>r</kbd></div>
+          <div class="kbd-row"><span>Odložit vybranou kartu</span><kbd>d</kbd></div>
+          <div class="kbd-row"><span>Otevřít průvodce</span><kbd>?</kbd></div>
+          <div class="kbd-row"><span>Zavřít okno / zrušit výběr</span><kbd>Esc</kbd></div>
+        </div>
+      </div>
+
+      <div class="tut-footer" id="tutFooter">
+        <div class="tut-dots" id="tutDots" role="tablist" aria-label="Kroky průvodce"></div>
+        <div class="tut-nav-btns">
+          <button type="button" class="btn btn-subtle" id="tutPrevBtn">Přeskočit</button>
+          <button type="button" class="btn btn-primary" id="tutNextBtn">Další →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script>
     const DISMISSED_STORAGE_KEY = 'legaly_local_dismissed_v1';
     const REG_BACKUP_STORAGE_KEY = 'legaly_registered_backup_v1';
@@ -2451,6 +3123,7 @@
     const SHEET_SYNC_STORAGE_KEY = 'legaly_sheet_sync_v1';
     const THEME_STORAGE_KEY = 'legaly_theme_v1';
     const DENSITY_STORAGE_KEY = 'legaly_density_v1';
+    const LIMIT_STORAGE_KEY = 'legaly_limit_v1';
 
     const SEGMENT_LABELS = {
       gastro: 'Gastro & hospitality',
@@ -2459,13 +3132,57 @@
       office: 'Firmy & kanceláře'
     };
 
+    const SUBSEGMENT_PRESETS = {
+      gastro: ['Kavárna', 'Bistro', 'Boutique hotel', 'Pražírna', 'Pivovar', 'Dětský koutek'],
+      health: ['Zubní klinika', 'Estetická klinika', 'Fyzioterapie', 'Veterina', 'Ordinace'],
+      lifestyle: ['Fitness & gym', 'Tattoo studio', 'Barbershop', 'Wellness & spa', 'Jóga studio'],
+      office: ['Architekti', 'IT & software', 'Coworking', 'Marketingová agentura', 'Design studio'],
+      artist: ['Murály & fasády', 'Interiérová malba', 'Graffiti na zakázku', 'Street art', 'Ilustrace']
+    };
+
+    const CRM_STATUSES = [
+      { key: 'new', label: 'Nový' },
+      { key: 'contacted', label: 'Osloveno' },
+      { key: 'replied', label: 'Odpověděl' },
+      { key: 'meeting', label: 'Schůzka' },
+      { key: 'closed', label: 'Uzavřeno' }
+    ];
+
+    const CRM_STATUS_MAP = Object.fromEntries(CRM_STATUSES.map(s => [s.key, s.label]));
+
     let currentMode = 'business';
     let currentView = 'min6';
     let currentDensity = 'comfortable';
     let quickFilterQuery = '';
+    let filterOnlyPhotos = false;
+    let filterOnlyEmail = false;
+    let activeCrmFilter = 'all';
     let selectedCardIdx = -1;
+    let currentLimit = loadSavedLimit();
+    let stopSearchRequested = false;
     let isSearching = false;
     let pendingSkeletonCount = 0;
+
+    function clampLimit(val) {
+      const n = parseInt(val, 10);
+      if (!Number.isFinite(n)) return 10;
+      return Math.max(1, Math.min(100, n));
+    }
+
+    function loadSavedLimit() {
+      try {
+        const raw = localStorage.getItem(LIMIT_STORAGE_KEY);
+        if (raw) return clampLimit(raw);
+      } catch (e) {}
+      return 10;
+    }
+
+    function formatLeadCountLabel(n) {
+      const c = clampLimit(n);
+      if (c === 1) return '1 lead';
+      if (c >= 2 && c <= 4) return `${c} leady`;
+      return `${c} leadů`;
+    }
 
     let results = [];
     let registeredItems = loadLocalRegBackup();
@@ -3131,14 +3848,189 @@
       }
     }
 
-    /* Help Popover */
-    function toggleHelpPopover(forceState) {
-      const pop = document.getElementById('helpPopover');
-      const btn = document.getElementById('helpBtn');
-      if (!pop || !btn) return;
-      const next = typeof forceState === 'boolean' ? forceState : !pop.classList.contains('open');
-      pop.classList.toggle('open', next);
-      btn.setAttribute('aria-expanded', String(next));
+    /* Interactive Spotlight Tutorial (?) */
+    const TUTORIAL_STEPS = [
+      {
+        selector: '.mode-tabs',
+        title: '1. Firmy nebo Umělci',
+        desc: 'Přepínej mezi hledáním <strong>B2B prostor</strong> (kavárny, kliniky, kanceláře, fitka vhodná pro mural) a <strong>mural / street-art umělců</strong> pro realizaci zakázek.'
+      },
+      {
+        selector: '.search-command-card',
+        title: '2. Chytré vyhledávání & vlastní počet',
+        desc: 'Zvol město, segment a klikni na <strong>Rychlý výběr</strong> (např. Barbershop, Boutique hotel) nebo napiš vlastní klíčové slovo. Pod tlačítkem <strong>🎯 Počet leadů</strong> si vybereš předvolbu nebo <strong>libovolný počet (1–100)</strong>.'
+      },
+      {
+        selector: '.tabs-bar',
+        title: '3. Skóre a rychlé filtry',
+        desc: 'AI každý lead oboduje <strong>1–10</strong>, ověří IČO v ARESu a přes Vision vybere jen skutečné fotky prostor. Jedním klikem zobrazíš záznamy <strong>📷 S fotkami</strong>, <strong>✉️ S e-mailem</strong> nebo seznam prohledáš klávesou <kbd>/</kbd>.'
+      },
+      {
+        selector: '#mainContent',
+        altSelector: '#leadList .lead-card',
+        title: '4. Práce s kartou & oslovení na 1 klik',
+        desc: 'Na kartě najdeš ověřené fotky, kontakty a návrh e-mailu i DM. Tlačítko <strong>✉️ Oslovit</strong> rovnou otevře e-mail, <strong>✓ Zaevidovat</strong> (<kbd>r</kbd>) uloží lead do týmové databáze a <strong>Odložit</strong> (<kbd>d</kbd>) ho skryje.'
+      },
+      {
+        selector: '#headerSyncBtn',
+        title: '5. Mini CRM, Excel (.xlsx) & Cloud Tabulka',
+        desc: 'V záložce <strong>Zaevidované</strong> můžeš u leadů měnit stav oslovení (Nový → Osloveno → Schůzka), přidávat poznámky, stahovat <strong>Excel (.xlsx)</strong> a přes <strong>Připojit tabulku</strong> zapnout živou synchronizaci s Google Sheets nebo Excel Online.'
+      }
+    ];
+
+    let tutorialState = {
+      open: false,
+      step: 0,
+      showShortcuts: false
+    };
+
+    function getTutorialTargetEl(stepObj) {
+      if (!stepObj) return null;
+      if (stepObj.altSelector) {
+        const alt = document.querySelector(stepObj.altSelector);
+        if (alt && alt.offsetParent !== null) return alt;
+      }
+      const el = document.querySelector(stepObj.selector);
+      return (el && el.offsetParent !== null) ? el : null;
+    }
+
+    function positionTutorialOverlay() {
+      if (!tutorialState.open) return;
+      const spot = document.getElementById('tutorialSpotlight');
+      const card = document.getElementById('tutorialCard');
+      if (!spot || !card) return;
+
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const cardW = Math.min(410, vw - 24);
+      const cardH = card.offsetHeight || 220;
+
+      if (tutorialState.showShortcuts) {
+        spot.classList.add('no-target');
+        card.style.left = Math.max(12, Math.round((vw - cardW) / 2)) + 'px';
+        card.style.top = Math.max(12, Math.round((vh - cardH) / 2)) + 'px';
+        return;
+      }
+
+      const target = getTutorialTargetEl(TUTORIAL_STEPS[tutorialState.step]);
+      if (!target) {
+        spot.classList.add('no-target');
+        card.style.left = Math.max(12, Math.round((vw - cardW) / 2)) + 'px';
+        card.style.top = Math.max(12, Math.round((vh - cardH) / 2)) + 'px';
+        return;
+      }
+
+      spot.classList.remove('no-target');
+      const rect = target.getBoundingClientRect();
+      const pad = 6;
+      const sTop = Math.max(4, rect.top - pad);
+      const sLeft = Math.max(4, rect.left - pad);
+      const sWidth = Math.min(vw - sLeft - 4, rect.width + pad * 2);
+      const sHeight = Math.min(vh - sTop - 4, rect.height + pad * 2);
+
+      spot.style.top = sTop + 'px';
+      spot.style.left = sLeft + 'px';
+      spot.style.width = sWidth + 'px';
+      spot.style.height = sHeight + 'px';
+
+      let left = sLeft;
+      if (left + cardW > vw - 12) left = vw - cardW - 12;
+      if (left < 12) left = 12;
+
+      let top = sTop + sHeight + 14;
+      if (vw < 600 || sHeight > vh * 0.58) {
+        top = Math.max(12, vh - cardH - 18);
+        left = Math.max(12, Math.round((vw - cardW) / 2));
+      } else if (top + cardH > vh - 12) {
+        top = sTop - cardH - 14;
+        if (top < 12) top = Math.max(12, Math.round((vh - cardH) / 2));
+      }
+
+      card.style.left = Math.round(left) + 'px';
+      card.style.top = Math.round(top) + 'px';
+    }
+
+    function renderTutorial() {
+      const overlay = document.getElementById('tutorialOverlay');
+      const helpBtn = document.getElementById('helpBtn');
+      const badge = document.getElementById('tutStepBadge');
+      const modeBtn = document.getElementById('tutModeToggleBtn');
+      const tourBody = document.getElementById('tutTourBody');
+      const kbBody = document.getElementById('tutShortcutsBody');
+      const footer = document.getElementById('tutFooter');
+      const titleEl = document.getElementById('tutTitle');
+      const descEl = document.getElementById('tutDesc');
+      const dotsEl = document.getElementById('tutDots');
+      const prevBtn = document.getElementById('tutPrevBtn');
+      const nextBtn = document.getElementById('tutNextBtn');
+
+      if (!overlay) return;
+      overlay.classList.toggle('open', tutorialState.open);
+      if (helpBtn) helpBtn.setAttribute('aria-expanded', String(tutorialState.open));
+      if (!tutorialState.open) return;
+
+      const total = TUTORIAL_STEPS.length;
+      const idx = Math.max(0, Math.min(total - 1, tutorialState.step));
+      tutorialState.step = idx;
+
+      if (tutorialState.showShortcuts) {
+        if (badge) badge.textContent = 'Zkratky';
+        if (modeBtn) {
+          modeBtn.textContent = '← Zpět na průvodce';
+          modeBtn.classList.add('active');
+        }
+        if (tourBody) tourBody.style.display = 'none';
+        if (kbBody) kbBody.style.display = 'block';
+        if (footer) footer.style.display = 'none';
+      } else {
+        const cur = TUTORIAL_STEPS[idx];
+        if (badge) badge.textContent = `Krok ${idx + 1} z ${total}`;
+        if (modeBtn) {
+          modeBtn.textContent = '⌨️ Zkratky';
+          modeBtn.classList.remove('active');
+        }
+        if (tourBody) tourBody.style.display = 'block';
+        if (kbBody) kbBody.style.display = 'none';
+        if (footer) footer.style.display = 'flex';
+        if (titleEl) titleEl.textContent = cur.title;
+        if (descEl) descEl.innerHTML = cur.desc;
+        if (dotsEl) {
+          dotsEl.innerHTML = TUTORIAL_STEPS.map((_, i) =>
+            `<button type="button" class="tut-dot ${i === idx ? 'active' : ''}" data-tut-dot="${i}" aria-label="Přejít na krok ${i + 1}"></button>`
+          ).join('');
+        }
+        if (prevBtn) prevBtn.textContent = idx === 0 ? 'Přeskočit' : '← Zpět';
+        if (nextBtn) nextBtn.textContent = idx === total - 1 ? 'Hotovo ✓' : 'Další →';
+
+        const target = getTutorialTargetEl(cur);
+        if (target && typeof target.scrollIntoView === 'function') {
+          const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+        }
+      }
+
+      positionTutorialOverlay();
+      requestAnimationFrame(positionTutorialOverlay);
+    }
+
+    function openTutorial(step = 0, showShortcuts = false) {
+      lastFocusedBeforeModal = document.activeElement;
+      toggleSearchOptsPopover(false);
+      tutorialState = { open: true, step, showShortcuts };
+      renderTutorial();
+      const nextBtn = document.getElementById('tutNextBtn');
+      const closeBtn = document.getElementById('tutCloseBtn');
+      if (showShortcuts && closeBtn) closeBtn.focus();
+      else if (nextBtn) nextBtn.focus();
+    }
+
+    function closeTutorial() {
+      if (!tutorialState.open) return;
+      tutorialState.open = false;
+      renderTutorial();
+      if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
+        lastFocusedBeforeModal.focus();
+      }
     }
 
     /* Deduplication & Normalization Keys */
@@ -3330,12 +4222,11 @@
       const readyPill = document.getElementById('keyReadyPill');
       const readyText = document.getElementById('keyReadyText');
       const missingRemote = document.getElementById('keyMissingRemote');
-      const editBtn = document.getElementById('keyEditBtn');
       const formWrap = document.getElementById('keyFormWrap');
       const cancelBtn = document.getElementById('keyCancelBtn');
 
       const hideAll = () => {
-        [wakeBadge, retryBtn, shareBtn, readyPill, missingRemote, editBtn, formWrap, cancelBtn].forEach(el => {
+        [wakeBadge, retryBtn, shareBtn, readyPill, missingRemote, formWrap, cancelBtn].forEach(el => {
           if (el) el.style.display = 'none';
         });
       };
@@ -3352,9 +4243,13 @@
         shareBtn.title = shareUrl;
       }
 
-      const modelSuffix = document.getElementById('keyModelSuffix');
-      if (readyText) readyText.textContent = 'AI připraveno';
-      if (modelSuffix) modelSuffix.textContent = activeModel ? ` · ${activeModel}` : '';
+      if (readyText) readyText.textContent = 'AI';
+      if (readyPill) {
+        readyPill.title = isRemote
+          ? `AI připraveno${activeModel ? ` (${activeModel})` : ''}`
+          : `AI připraveno${activeModel ? ` (${activeModel})` : ''} — klikni pro změnu klíče`;
+        readyPill.classList.toggle('is-readonly', isRemote);
+      }
 
       if (isRemote) {
         if (hasKey) {
@@ -3367,7 +4262,6 @@
 
       if (hasKey && !forceEdit) {
         if (readyPill) readyPill.style.display = 'inline-flex';
-        if (editBtn) editBtn.style.display = 'inline-flex';
       } else {
         if (formWrap) formWrap.style.display = 'inline-flex';
         if (cancelBtn && hasKey) cancelBtn.style.display = 'inline-flex';
@@ -3400,8 +4294,67 @@
       }
     }
 
-    /* Mode, Views & Progress */
+    /* Subsegment Chips, Limit Popover & Mode */
+    function getActivePresetKey() {
+      if (currentMode === 'artist') return 'artist';
+      const segEl = document.getElementById('segmentSelect');
+      return segEl ? segEl.value : 'gastro';
+    }
+
+    function renderSubsegmentChips() {
+      const wrap = document.getElementById('subsegmentChips');
+      const qInput = document.getElementById('customQueryInput');
+      const qClear = document.getElementById('customQueryClearBtn');
+      if (!wrap) return;
+      const presetKey = getActivePresetKey();
+      const chips = SUBSEGMENT_PRESETS[presetKey] || SUBSEGMENT_PRESETS.gastro;
+      const curVal = (qInput?.value || '').trim().toLowerCase();
+
+      if (qInput) {
+        const sample = chips.slice(0, 3).map(c => c.toLowerCase()).join(', ');
+        qInput.placeholder = `Upřesnit: ${sample}…`;
+      }
+      if (qClear) {
+        qClear.classList.toggle('visible', Boolean(curVal));
+      }
+
+      wrap.innerHTML = `<span class="subseg-label">Rychlý výběr:</span>` + chips.map(label => {
+        const isActive = curVal === label.toLowerCase();
+        return `<button type="button" class="subseg-chip ${isActive ? 'active' : ''}" data-subseg="${esc(label)}" aria-pressed="${isActive}">${esc(label)}</button>`;
+      }).join('');
+    }
+
+    function toggleSearchOptsPopover(forceState) {
+      const pop = document.getElementById('searchOptsPopover');
+      const btn = document.getElementById('searchOptsBtn');
+      if (!pop || !btn) return;
+      const next = typeof forceState === 'boolean' ? forceState : !pop.classList.contains('open');
+      pop.classList.toggle('open', next);
+      btn.setAttribute('aria-expanded', String(next));
+    }
+
+    function setSearchLimit(val, closePop = false) {
+      currentLimit = clampLimit(val);
+      try { localStorage.setItem(LIMIT_STORAGE_KEY, String(currentLimit)); } catch (e) {}
+      syncLimitBadge();
+      if (closePop) toggleSearchOptsPopover(false);
+    }
+
+    function syncLimitBadge() {
+      const lbl = document.getElementById('searchOptsLabel');
+      const moreBtn = document.getElementById('btnLoadMore');
+      const customInp = document.getElementById('customLimitInput');
+      if (lbl) lbl.textContent = formatLeadCountLabel(currentLimit);
+      if (moreBtn) moreBtn.textContent = `+ Načíst dalších ${formatLeadCountLabel(currentLimit)}`;
+      if (customInp && document.activeElement !== customInp) customInp.value = String(currentLimit);
+      document.querySelectorAll('#limitPresetsGrid [data-limit-preset]').forEach(btn => {
+        const pv = parseInt(btn.getAttribute('data-limit-preset'), 10);
+        btn.classList.toggle('active', pv === currentLimit);
+      });
+    }
+
     function setMode(m) {
+      const prevMode = currentMode;
       currentMode = m === 'artist' ? 'artist' : 'business';
       const bBus = document.getElementById('modeBusiness');
       const bArt = document.getElementById('modeArtist');
@@ -3417,13 +4370,13 @@
       if (segField) {
         segField.style.display = currentMode === 'business' ? 'flex' : 'none';
       }
-      render();
-    }
-
-    function onMinScoreChanged() {
-      const v = parseInt(document.getElementById('minScoreSelect').value, 10);
-      currentView = v >= 8 ? 'min8' : (v >= 6 ? 'min6' : 'all');
-      selectedCardIdx = -1;
+      if (prevMode !== currentMode) {
+        const qInput = document.getElementById('customQueryInput');
+        if (qInput && Object.values(SUBSEGMENT_PRESETS).flat().some(p => p.toLowerCase() === qInput.value.trim().toLowerCase())) {
+          qInput.value = '';
+        }
+      }
+      renderSubsegmentChips();
       render();
     }
 
@@ -3494,39 +4447,67 @@
     function setRunButtonsDisabled(disabled) {
       const b1 = document.getElementById('btnRun');
       const b2 = document.getElementById('btnEdge');
+      const bMore = document.getElementById('btnLoadMore');
       if (b1) {
         b1.disabled = disabled;
         b1.textContent = disabled ? 'Hledám…' : 'Najít leady';
       }
       if (b2) b2.disabled = disabled;
+      if (bMore) bMore.disabled = disabled;
     }
 
-    /* Search & Batch Enrichment */
-    async function runSearch() {
+    /* Search & Batch Enrichment (supports append / + Načíst další) */
+    async function runSearch(options = {}) {
+      const isAppend = Boolean(options && options.append);
       if (!(await ensureApiKeyReady())) return;
+      toggleSearchOptsPopover(false);
+
       const city = document.getElementById('citySelect').value;
       const segment = document.getElementById('segmentSelect').value;
-      const wantedLimit = parseInt(document.getElementById('limitSelect').value, 10);
-      const minScore = parseInt(document.getElementById('minScoreSelect').value, 10);
-      currentView = minScore >= 8 ? 'min8' : (minScore >= 6 ? 'min6' : 'all');
-      selectedCardIdx = -1;
+      const customQuery = (document.getElementById('customQueryInput')?.value || '').trim();
+      const wantedLimit = currentLimit;
+      const minScore = currentView === 'min8' ? 8 : (currentView === 'min6' ? 6 : 1);
 
-      const poolLimit = minScore >= 6 ? Math.min(30, wantedLimit + 5) : wantedLimit;
+      if (!isAppend && (currentView === 'registered' || currentView === 'dismissed')) {
+        currentView = 'min6';
+      }
+      if (!isAppend) {
+        selectedCardIdx = -1;
+      }
+
+      const poolLimit = minScore >= 6 ? Math.min(100, Math.max(wantedLimit + 6, Math.ceil(wantedLimit * 1.35))) : wantedLimit;
+      stopSearchRequested = false;
+      const stopBtn = document.getElementById('btnStopSearch');
+      if (stopBtn) stopBtn.disabled = false;
       const dismissedPayload = localDismissed.map(d => ({
         key: d.key,
         domainKey: d.domainKey,
         socialKey: d.socialKey
       }));
 
+      const excludeKeys = isAppend
+        ? results.map(r => {
+            const ld = r?.lead || {};
+            return {
+              key: normalizeNameJs(ld.name),
+              domainKey: getDomainKeyJs(ld.website),
+              socialKey: getSocialKeyJs(r?.scrape?.instagram || ld.instagram, r?.scrape?.facebook || ld.facebook)
+            };
+          }).filter(x => x.key || x.domainKey || x.socialKey)
+        : [];
+
       hideNoticeBanner();
-      results = [];
+      if (!isAppend) {
+        results = [];
+      }
       isSearching = true;
       pendingSkeletonCount = Math.min(4, wantedLimit);
       setRunButtonsDisabled(true);
+      const focusDesc = customQuery ? ` · „${customQuery}“` : '';
       setProgress(
         true,
         10,
-        `Hledám… 0/${wantedLimit} obohaceno (vyhledávám kandidáty v regionu ${city})`,
+        `${isAppend ? 'Doplňuji další' : 'Hledám'}… 0/${wantedLimit} obohaceno (${city}${focusDesc})`,
         `0 / ${wantedLimit} relevantních`
       );
       render();
@@ -3535,21 +4516,42 @@
         const disc = await fetchJson('/api/discover', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ city, mode: currentMode, segment, limit: poolLimit, dismissed: dismissedPayload })
+          body: JSON.stringify({
+            city,
+            mode: currentMode,
+            segment,
+            customQuery,
+            limit: poolLimit,
+            dismissed: dismissedPayload,
+            excludeKeys
+          })
         }, 75000);
 
         if (!disc.ok || !Array.isArray(disc.leads) || !disc.leads.length) {
           isSearching = false;
           pendingSkeletonCount = 0;
-          showNoticeBanner(disc.error || 'Nepodařilo se najít žádné nové nezaevidované záznamy pro zadané parametry.', false);
+          const emptyMsg = isAppend
+            ? 'Další nové nezaevidované leady se v této kategorii už nepodařilo najít.'
+            : (disc.error || 'Nepodařilo se najít žádné nové nezaevidované záznamy pro zadané parametry.');
+          if (isAppend) {
+            showToast(emptyMsg, 'info');
+          } else {
+            showNoticeBanner(emptyMsg, false);
+          }
           render();
           return;
         }
-        const summary = await processBatchWithTarget(disc.leads, wantedLimit, minScore);
-        showToast(
-          `Hotovo — nalezeno ${summary.qualifiedAdded} relevantních leadů (obohaceno ${summary.processed}).`,
-          summary.qualifiedAdded > 0 ? 'success' : 'info'
-        );
+        const summary = await processBatchWithTarget(disc.leads, wantedLimit, minScore, isAppend);
+        if (stopSearchRequested) {
+          showToast(`Hledání zastaveno — zobrazeno ${summary.addedCount} dosud vyhodnocených leadů.`, 'info');
+        } else {
+          showToast(
+            isAppend
+              ? `Doplněno ${summary.addedCount} nových leadů (relevantních: ${summary.qualifiedAdded}).`
+              : `Hotovo — nalezeno ${summary.qualifiedAdded} relevantních leadů (obohaceno ${summary.processed}).`,
+            summary.qualifiedAdded > 0 || summary.addedCount > 0 ? 'success' : 'info'
+          );
+        }
       } catch (e) {
         showNoticeBanner(e.message || 'Chyba při vyhledávání leadů.', true);
         showToast(e.message || 'Chyba při vyhledávání leadů.', 'warn');
@@ -3595,17 +4597,25 @@
       }
     }
 
-    async function processBatchWithTarget(pool, wantedLimit, minScore) {
+    async function processBatchWithTarget(pool, wantedLimit, minScore, isAppend = false) {
       const chunkSize = 5;
       const totalToProcess = Math.max(wantedLimit, Math.min(pool.length, wantedLimit));
       let qualifiedAdded = 0;
+      let addedCount = 0;
       let processed = 0;
       const seenInRun = new Set();
+      if (isAppend) {
+        for (const existing of results) {
+          const ld = existing?.lead || {};
+          const k = normalizeNameJs(ld.name) || getDomainKeyJs(ld.website) || getSocialKeyJs(existing?.scrape?.instagram || ld.instagram, existing?.scrape?.facebook || ld.facebook);
+          if (k) seenInRun.add(k);
+        }
+      }
       const warnings = new Set();
       let hadHardError = false;
 
       for (let i = 0; i < pool.length; i += chunkSize) {
-        if (qualifiedAdded >= wantedLimit) break;
+        if (stopSearchRequested || qualifiedAdded >= wantedLimit) break;
         const chunk = pool.slice(i, i + chunkSize);
         pendingSkeletonCount = Math.min(4, Math.max(1, wantedLimit - qualifiedAdded));
         const pct = Math.max(14, Math.round((Math.min(processed, pool.length) / Math.max(1, pool.length)) * 100));
@@ -3644,6 +4654,7 @@
               }
 
               results.push(item);
+              addedCount++;
               if (isItemOk(item) && item.ai) {
                 if (item.ai.icp_score >= minScore) qualifiedAdded++;
                 if (item.ai.fit_category === 'Chyba AI' || item.status === 'ai_fallback' || item.ai.ai_error) {
@@ -3681,7 +4692,7 @@
         render();
       }
 
-      return { qualifiedAdded, processed };
+      return { qualifiedAdded, processed, addedCount };
     }
 
     function sortResultsDescending() {
@@ -3834,11 +4845,55 @@
       render();
     }
 
+    /* Mini CRM Update */
+    async function updateRegisteredCrm(key, patch = {}, elToStyle = null) {
+      if (!key) return;
+      try {
+        const d = await fetchJson('/api/registered', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'update', key, ...patch })
+        }, 15000);
+        if (!d.ok) {
+          showToast(d.error || 'Nepodařilo se uložit změnu CRM.', 'warn');
+          return;
+        }
+        registeredItems = Array.isArray(d.items) ? d.items : registeredItems.map(r => r.key === key ? { ...r, ...patch } : r);
+        saveLocalRegBackup(registeredItems);
+        if (patch.crmStatus !== undefined && elToStyle) {
+          elToStyle.className = 'crm-status-select st-' + (patch.crmStatus || 'new');
+        }
+        showToast(
+          patch.crmStatus !== undefined
+            ? `Stav změněn na „${CRM_STATUS_MAP[patch.crmStatus] || 'Nový'}“.`
+            : 'Poznámka uložena.',
+          'success',
+          { duration: 2400 }
+        );
+        if (patch.crmStatus !== undefined && activeCrmFilter !== 'all') {
+          render();
+        }
+      } catch (e) {
+        showToast('Chyba při ukládání změny: ' + e.message, 'warn');
+      }
+    }
+
     /* Filtering & Search */
     function matchesQuickQuery(haystackParts) {
       if (!quickFilterQuery) return true;
       const q = quickFilterQuery.toLowerCase();
       return haystackParts.some(p => p && String(p).toLowerCase().includes(q));
+    }
+
+    function getLeadVerifiedImages(r) {
+      const sc = r?.scrape || {};
+      const raw = Array.isArray(sc.images) && sc.images.length ? sc.images : (Array.isArray(r?.images) ? r.images : []);
+      return raw.map(ensureHttpUrl).filter(Boolean).slice(0, 4);
+    }
+
+    function getLeadAllEmails(r) {
+      const sc = r?.scrape || {}, ld = r?.lead || {};
+      return [...new Set([...(sc.directEmails || []), ...(sc.genericEmails || []), ...(sc.emails || []), ...(ld.email ? [ld.email] : [])].filter(Boolean))];
     }
 
     function getBaseViewResults() {
@@ -3848,7 +4903,13 @@
     }
 
     function getFilteredResults() {
-      const base = getBaseViewResults();
+      let base = getBaseViewResults();
+      if (filterOnlyPhotos) {
+        base = base.filter(r => isItemOk(r) && getLeadVerifiedImages(r).length > 0);
+      }
+      if (filterOnlyEmail) {
+        base = base.filter(r => isItemOk(r) && getLeadAllEmails(r).length > 0);
+      }
       if (!quickFilterQuery) return base;
       return base.filter(r => {
         const ld = r?.lead || {}, sc = r?.scrape || {}, ai = r?.ai || {}, ar = r?.ares || {};
@@ -3861,9 +4922,14 @@
     }
 
     function getFilteredRegistered() {
-      if (!quickFilterQuery) return registeredItems;
-      return registeredItems.filter(r => matchesQuickQuery([
-        r.name, r.city, r.typ, r.segment, r.emails, r.phones, r.website, r.instagram, r.facebook, r.ico, r.aresCompany, r.placement
+      let list = registeredItems;
+      if (activeCrmFilter && activeCrmFilter !== 'all') {
+        list = list.filter(r => (r.crmStatus || 'new') === activeCrmFilter);
+      }
+      if (!quickFilterQuery) return list;
+      return list.filter(r => matchesQuickQuery([
+        r.name, r.city, r.typ, r.segment, r.crmNote, CRM_STATUS_MAP[r.crmStatus || 'new'],
+        r.emails, r.phones, r.website, r.instagram, r.facebook, r.ico, r.aresCompany, r.placement
       ]));
     }
 
@@ -3893,6 +4959,27 @@
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-selected', String(active));
       });
+
+      const attrGroup = document.getElementById('attrFilterGroup');
+      const isDiscoveryView = currentView !== 'registered' && currentView !== 'dismissed';
+      if (attrGroup) attrGroup.style.display = isDiscoveryView ? 'inline-flex' : 'none';
+
+      const phBtn = document.getElementById('filterHasPhotosBtn');
+      const emBtn = document.getElementById('filterHasEmailBtn');
+      if (phBtn) {
+        phBtn.classList.toggle('active', filterOnlyPhotos);
+        phBtn.setAttribute('aria-pressed', String(filterOnlyPhotos));
+      }
+      if (emBtn) {
+        emBtn.classList.toggle('active', filterOnlyEmail);
+        emBtn.setAttribute('aria-pressed', String(filterOnlyEmail));
+      }
+
+      const loadMoreWrap = document.getElementById('loadMoreWrap');
+      if (loadMoreWrap) {
+        loadMoreWrap.classList.toggle('visible', isDiscoveryView && results.length > 0 && !isSearching);
+      }
+      syncLimitBadge();
 
       const bulkSummary = document.getElementById('bulkSummary');
       const clearBtn = document.getElementById('btnClearResults');
@@ -4002,14 +5089,25 @@
           return;
         }
 
+        const crmCounts = { all: registeredItems.length, new: 0, contacted: 0, replied: 0, meeting: 0, closed: 0 };
+        for (const item of registeredItems) {
+          const stKey = CRM_STATUS_MAP[item.crmStatus] ? item.crmStatus : 'new';
+          crmCounts[stKey] = (crmCounts[stKey] || 0) + 1;
+        }
+        const crmFilterHtml = `
+          <div class="crm-filter-bar" role="group" aria-label="Filtr podle CRM stavu">
+            <button type="button" class="crm-pill ${activeCrmFilter === 'all' ? 'active' : ''}" data-action="crm-filter" data-crm-status="all">Vše <span class="crm-cnt">${crmCounts.all}</span></button>
+            ${CRM_STATUSES.map(st => `<button type="button" class="crm-pill ${activeCrmFilter === st.key ? 'active' : ''}" data-action="crm-filter" data-crm-status="${st.key}">${esc(st.label)} <span class="crm-cnt">${crmCounts[st.key] || 0}</span></button>`).join('')}
+          </div>`;
+
         if (!regList.length) {
-          list.innerHTML = `<div>${headerHtml}
+          list.innerHTML = `<div>${headerHtml}${crmFilterHtml}
             <div class="empty-state">
               <div class="empty-icon" aria-hidden="true">🔎</div>
-              <div class="empty-title">Žádná shoda pro „${esc(quickFilterQuery)}“</div>
+              <div class="empty-title">Žádná shoda pro zvolený filtr</div>
               <div class="empty-desc">V zaevidovaných leadech nebyl nalezen odpovídající záznam.</div>
               <div class="empty-actions">
-                <button type="button" class="btn btn-secondary" data-action="clear-filter">Zrušit textový filtr</button>
+                <button type="button" class="btn btn-secondary" data-action="clear-filter">Zrušit filtry</button>
               </div>
             </div></div>`;
           return;
@@ -4020,6 +5118,10 @@
           const igUrl = ensureHttpUrl(r.instagram);
           const fbUrl = ensureHttpUrl(r.facebook);
           const justUrl = ensureHttpUrl(r.justiceUrl);
+          const curStatus = CRM_STATUS_MAP[r.crmStatus] ? r.crmStatus : 'new';
+          const statusOptions = CRM_STATUSES.map(st =>
+            `<option value="${st.key}" ${st.key === curStatus ? 'selected' : ''}>${esc(st.label)}</option>`
+          ).join('');
           const regImgs = Array.isArray(r.images) ? r.images.map(ensureHttpUrl).filter(Boolean) : [];
           const regThumbHtml = regImgs.length
             ? `<button type="button" class="reg-thumb" data-action="reg-lightbox" data-reg-idx="${regIdx}" aria-label="Zvětšit fotku ${esc(r.name)}">
@@ -4033,8 +5135,13 @@
               <td style="white-space:nowrap; color:var(--muted);">${esc(r.savedAt)}</td>
               <td style="width:68px;">${regThumbHtml}</td>
               <td><strong>${esc(r.name)}</strong><br/><span style="color:var(--muted); font-size:0.76rem;">${esc(r.typ)} · ${esc(r.city)}</span></td>
+              <td>
+                <select class="crm-status-select st-${curStatus}" data-action="crm-status" data-key="${esc(r.key)}" aria-label="CRM stav pro ${esc(r.name)}">${statusOptions}</select>
+              </td>
+              <td>
+                <input type="text" class="crm-note-input" data-action="crm-note" data-key="${esc(r.key)}" value="${esc(r.crmNote || '')}" placeholder="Přidat poznámku…" maxlength="500" aria-label="Poznámka pro ${esc(r.name)}" />
+              </td>
               <td><span class="tag ${sClass}">${esc(r.icp_score)}/10</span><br/><span style="color:var(--muted); font-size:0.75rem;">${esc(r.placement)}</span></td>
-              <td style="max-width:230px;">${r.interior_eval ? `<div><strong>Int:</strong> ${esc(r.interior_eval)}</div>` : ''}${r.exterior_eval ? `<div><strong>Ext:</strong> ${esc(r.exterior_eval)}</div>` : ''}</td>
               <td>${r.emails ? `<div>${esc(r.emails)}</div>` : ''}${r.phones ? `<div style="color:var(--muted)">${esc(r.phones)}</div>` : ''}</td>
               <td>
                 ${webUrl ? `<a href="${esc(webUrl)}" target="_blank" rel="noopener noreferrer">Web</a> ` : ''}
@@ -4043,18 +5150,17 @@
                 ${justUrl ? `<a href="${esc(justUrl)}" target="_blank" rel="noopener noreferrer">Justice</a>` : ''}
               </td>
               <td>${r.ico ? `IČO ${esc(r.ico)}<br/><span style="color:var(--muted); font-size:0.75rem;">${esc(r.aresCompany)}</span>` : '—'}</td>
-              <td style="max-width:220px;">${r.emailSubject ? `<strong>${esc(r.emailSubject)}</strong><br/><span style="color:var(--muted)">${esc((r.emailBody || '').slice(0, 100))}…</span>` : '—'}</td>
               <td><button type="button" class="btn btn-ghost" data-action="remove-reg" data-key="${esc(r.key)}">Odebrat</button></td>
             </tr>`;
         }).join('');
 
-        list.innerHTML = `<div>${headerHtml}
+        list.innerHTML = `<div>${headerHtml}${crmFilterHtml}
           <div class="sheet-wrap">
             <table class="sheet">
               <thead>
                 <tr>
-                  <th>Datum</th><th>Foto</th><th>Název</th><th>Skóre</th><th>Interiér / Exteriér</th>
-                  <th>Kontakty</th><th>Odkazy</th><th>ARES</th><th>Návrh oslovení</th><th>Akce</th>
+                  <th>Datum</th><th>Foto</th><th>Název</th><th>Stav</th><th>Poznámka</th><th>Skóre</th>
+                  <th>Kontakty</th><th>Odkazy</th><th>ARES</th><th>Akce</th>
                 </tr>
               </thead>
               <tbody>${rowsHtml}</tbody>
@@ -4137,14 +5243,14 @@
       const filtered = getFilteredResults();
       if (!filtered.length && !isSearching) {
         list.classList.add('single-col');
-        if (quickFilterQuery) {
+        if (quickFilterQuery || filterOnlyPhotos || filterOnlyEmail) {
           list.innerHTML = `
             <div class="empty-state">
               <div class="empty-icon" aria-hidden="true">🔎</div>
-              <div class="empty-title">Žádný lead neodpovídá filtru „${esc(quickFilterQuery)}“</div>
-              <div class="empty-desc">Zkus upravit hledaný výraz nebo přepnout záložku hodnocení.</div>
+              <div class="empty-title">Žádný lead neodpovídá aktivním filtrům</div>
+              <div class="empty-desc">Zkus zrušit filtr fotek, e-mailu nebo hledaný výraz.</div>
               <div class="empty-actions">
-                <button type="button" class="btn btn-secondary" data-action="clear-filter">Zrušit textový filtr</button>
+                <button type="button" class="btn btn-secondary" data-action="clear-filter">Zrušit filtry</button>
                 <button type="button" class="btn btn-subtle" data-action="switch-view" data-target-view="all">Zobrazit Vše (${results.length})</button>
               </div>
             </div>`;
@@ -4263,6 +5369,17 @@
         }
         if (fbLink) {
           chips.push(renderContactChip(fbLink, '📘', shortUrlLabel(fbLink, 'Facebook'), fbLink, 'Kopírovat odkaz na Facebook', true));
+        }
+        if (ai.cold_email_body && emails[0]) {
+          const quickSubj = ai.cold_email_subject || `Spolupráce Legály — ${ld.name || ''}`;
+          const quickMailto = buildMailtoHref(emails[0], quickSubj, ai.cold_email_body);
+          chips.push(`
+            <div class="contact-chip chip-outreach">
+              <a class="chip-link" href="${esc(quickMailto)}" title="Otevřít připravený e-mail s návrhem AI">
+                <span aria-hidden="true">✉️</span>
+                <span>Oslovit</span>
+              </a>
+            </div>`);
         }
         const contactsHtml = chips.length
           ? `<div class="contacts-wrap">${chips.join('')}</div>`
@@ -4399,11 +5516,11 @@
         showToast('Zaevidované leady jsou zatím prázdné.', 'warn');
         return;
       }
-      const cols = ['Datum','Nazev','Typ','Segment','Mesto','Zdroje','Skore','Umisteni','Interier','Exterier','Emaily','Telefony','Web','Instagram','Facebook','ICO','ARES_Firma','Justice_URL','Google_Maps','Predmet_Emailu','Cold_Email','Telefonat_DM'];
+      const cols = ['Datum','Nazev','Stav','Poznamka','Typ','Segment','Mesto','Zdroje','Skore','Umisteni','Interier','Exterier','Emaily','Telefony','Web','Instagram','Facebook','ICO','ARES_Firma','Justice_URL','Google_Maps','Predmet_Emailu','Cold_Email','Telefonat_DM'];
       const rows = [cols.join('\t')];
       for (const r of registeredItems) {
         const vals = [
-          r.savedAt, r.name, r.typ, r.segment, r.city, r.sources, r.icp_score, r.placement,
+          r.savedAt, r.name, CRM_STATUS_MAP[r.crmStatus || 'new'] || 'Nový', r.crmNote || '', r.typ, r.segment, r.city, r.sources, r.icp_score, r.placement,
           r.interior_eval, r.exterior_eval, r.emails, r.phones, r.website, r.instagram, r.facebook,
           r.ico, r.aresCompany, r.justiceUrl, r.googleMapsUrl, r.emailSubject, r.emailBody, r.callOpener
         ].map(v => String(v || '').replace(/[\t\r\n]+/g, ' '));
@@ -4544,20 +5661,130 @@
 
       document.getElementById('helpBtn').addEventListener('click', (e) => {
         e.stopPropagation();
-        toggleHelpPopover();
+        if (tutorialState.open) closeTutorial();
+        else openTutorial(0, false);
       });
-      document.getElementById('helpCloseBtn').addEventListener('click', () => toggleHelpPopover(false));
+      document.getElementById('tutCloseBtn').addEventListener('click', () => closeTutorial());
+      document.getElementById('tutBackdropClick').addEventListener('click', () => closeTutorial());
+      document.getElementById('tutModeToggleBtn').addEventListener('click', () => {
+        tutorialState.showShortcuts = !tutorialState.showShortcuts;
+        renderTutorial();
+      });
+      document.getElementById('tutPrevBtn').addEventListener('click', () => {
+        if (tutorialState.step === 0) closeTutorial();
+        else {
+          tutorialState.step--;
+          renderTutorial();
+        }
+      });
+      document.getElementById('tutNextBtn').addEventListener('click', () => {
+        if (tutorialState.step >= TUTORIAL_STEPS.length - 1) closeTutorial();
+        else {
+          tutorialState.step++;
+          renderTutorial();
+        }
+      });
+      document.getElementById('tutDots').addEventListener('click', (e) => {
+        const dot = e.target.closest('[data-tut-dot]');
+        if (!dot) return;
+        const targetStep = parseInt(dot.getAttribute('data-tut-dot'), 10);
+        if (Number.isInteger(targetStep)) {
+          tutorialState.step = targetStep;
+          renderTutorial();
+        }
+      });
+      window.addEventListener('resize', () => {
+        if (tutorialState.open) positionTutorialOverlay();
+      });
+      window.addEventListener('scroll', () => {
+        if (tutorialState.open) positionTutorialOverlay();
+      }, { passive: true });
 
       document.addEventListener('click', (e) => {
-        const pop = document.getElementById('helpPopover');
-        const btn = document.getElementById('helpBtn');
-        if (pop && pop.classList.contains('open') && !pop.contains(e.target) && (!btn || !btn.contains(e.target))) {
-          toggleHelpPopover(false);
+        const optPop = document.getElementById('searchOptsPopover');
+        const optBtn = document.getElementById('searchOptsBtn');
+        if (optPop && optPop.classList.contains('open') && !optPop.contains(e.target) && (!optBtn || !optBtn.contains(e.target))) {
+          toggleSearchOptsPopover(false);
         }
       });
 
-      document.getElementById('minScoreSelect').addEventListener('change', () => onMinScoreChanged());
+      /* Command Search Bar Controls */
+      document.getElementById('segmentSelect').addEventListener('change', () => {
+        const qInput = document.getElementById('customQueryInput');
+        if (qInput && Object.values(SUBSEGMENT_PRESETS).flat().some(p => p.toLowerCase() === qInput.value.trim().toLowerCase())) {
+          qInput.value = '';
+        }
+        renderSubsegmentChips();
+      });
+
+      const cqInput = document.getElementById('customQueryInput');
+      const cqClear = document.getElementById('customQueryClearBtn');
+      cqInput.addEventListener('input', () => {
+        cqClear.classList.toggle('visible', Boolean(cqInput.value.trim()));
+        renderSubsegmentChips();
+      });
+      cqInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          runSearch();
+        }
+      });
+      cqClear.addEventListener('click', () => {
+        cqInput.value = '';
+        cqClear.classList.remove('visible');
+        renderSubsegmentChips();
+        cqInput.focus();
+      });
+
+      document.getElementById('subsegmentChips').addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-subseg]');
+        if (!chip) return;
+        const val = chip.getAttribute('data-subseg') || '';
+        cqInput.value = cqInput.value.trim().toLowerCase() === val.toLowerCase() ? '' : val;
+        cqClear.classList.toggle('visible', Boolean(cqInput.value.trim()));
+        renderSubsegmentChips();
+      });
+
+      document.getElementById('searchOptsBtn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleSearchOptsPopover();
+      });
+      document.getElementById('limitPresetsGrid').addEventListener('click', (e) => {
+        const pBtn = e.target.closest('[data-limit-preset]');
+        if (!pBtn) return;
+        setSearchLimit(pBtn.getAttribute('data-limit-preset'), true);
+      });
+      const customLimitInput = document.getElementById('customLimitInput');
+      const applyCustomLimit = () => {
+        setSearchLimit(customLimitInput.value, true);
+        showToast(`Nastaven limit: ${formatLeadCountLabel(currentLimit)}.`, 'info', { duration: 2200 });
+      };
+      document.getElementById('applyCustomLimitBtn').addEventListener('click', applyCustomLimit);
+      customLimitInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          applyCustomLimit();
+        }
+      });
+      document.getElementById('btnStopSearch').addEventListener('click', function () {
+        stopSearchRequested = true;
+        this.disabled = true;
+        showToast('Zastavuji hledání po dokončení aktuální dávky…', 'info', { duration: 2500 });
+      });
+
       document.getElementById('btnRun').addEventListener('click', () => runSearch());
+      document.getElementById('btnLoadMore').addEventListener('click', () => runSearch({ append: true }));
+
+      document.getElementById('filterHasPhotosBtn').addEventListener('click', () => {
+        filterOnlyPhotos = !filterOnlyPhotos;
+        selectedCardIdx = -1;
+        render();
+      });
+      document.getElementById('filterHasEmailBtn').addEventListener('click', () => {
+        filterOnlyEmail = !filterOnlyEmail;
+        selectedCardIdx = -1;
+        render();
+      });
 
       const searchInput = document.getElementById('searchInput');
       const searchClearBtn = document.getElementById('searchClearBtn');
@@ -4606,9 +5833,11 @@
       document.getElementById('keyShareBtn').addEventListener('click', function () {
         if (shareUrl) copyToClipboard(shareUrl, this, 'Odkaz zkopírován ✓');
       });
-      document.getElementById('keyEditBtn').addEventListener('click', () => {
-        renderKeyArea(true);
-        document.getElementById('apiKeyInput').focus();
+      document.getElementById('keyReadyPill').addEventListener('click', () => {
+        if (!isRemote) {
+          renderKeyArea(true);
+          document.getElementById('apiKeyInput').focus();
+        }
       });
       document.getElementById('keyCancelBtn').addEventListener('click', () => renderKeyArea(false));
       document.getElementById('keySaveBtn').addEventListener('click', () => saveKey());
@@ -4673,6 +5902,24 @@
         }
       }, true);
 
+      leadList.addEventListener('change', (e) => {
+        const el = e.target;
+        if (!el) return;
+        const act = el.getAttribute('data-action');
+        if (act === 'crm-status') {
+          updateRegisteredCrm(el.getAttribute('data-key'), { crmStatus: el.value }, el);
+        } else if (act === 'crm-note') {
+          updateRegisteredCrm(el.getAttribute('data-key'), { crmNote: el.value });
+        }
+      });
+
+      leadList.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && e.target && e.target.getAttribute('data-action') === 'crm-note') {
+          e.preventDefault();
+          e.target.blur();
+        }
+      });
+
       leadList.addEventListener('click', (e) => {
         const card = e.target.closest('.lead-card[data-card-idx]');
         if (card) {
@@ -4720,9 +5967,15 @@
           openSyncModal();
         } else if (action === 'run-search') {
           runSearch();
+        } else if (action === 'crm-filter') {
+          activeCrmFilter = actEl.getAttribute('data-crm-status') || 'all';
+          render();
         } else if (action === 'clear-filter') {
           searchInput.value = '';
           quickFilterQuery = '';
+          filterOnlyPhotos = false;
+          filterOnlyEmail = false;
+          activeCrmFilter = 'all';
           searchClearBtn.classList.remove('visible');
           render();
         } else if (action === 'switch-view') {
@@ -4749,11 +6002,33 @@
           return;
         }
 
-        const helpPop = document.getElementById('helpPopover');
-        const helpOpen = helpPop && helpPop.classList.contains('open');
-        if (e.key === 'Escape' && helpOpen) {
+        if (tutorialState.open) {
+          if (e.key === 'Escape') { e.preventDefault(); closeTutorial(); return; }
+          if (!tutorialState.showShortcuts) {
+            if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              if (tutorialState.step < TUTORIAL_STEPS.length - 1) {
+                tutorialState.step++;
+                renderTutorial();
+              }
+              return;
+            }
+            if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              if (tutorialState.step > 0) {
+                tutorialState.step--;
+                renderTutorial();
+              }
+              return;
+            }
+          }
+          trapModalFocus(document.getElementById('tutorialCard'), e);
+          return;
+        }
+        const optPop = document.getElementById('searchOptsPopover');
+        if (e.key === 'Escape' && optPop && optPop.classList.contains('open')) {
           e.preventDefault();
-          toggleHelpPopover(false);
+          toggleSearchOptsPopover(false);
           return;
         }
 
@@ -4775,7 +6050,8 @@
           searchInput.select();
         } else if (e.key === '?') {
           e.preventDefault();
-          toggleHelpPopover();
+          if (tutorialState.open) closeTutorial();
+          else openTutorial(0, false);
         } else if (e.key === 'j' || e.key === 'J') {
           e.preventDefault();
           moveCardFocus(1);
@@ -4796,6 +6072,8 @@
     }
 
     bindEvents();
+    renderSubsegmentChips();
+    syncLimitBadge();
     initApp();
   </script>
 </body>

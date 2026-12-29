@@ -15,6 +15,7 @@ try {
 }
 
 const INDEX_PATH = path.join(APP_DIR, 'index.html');
+const LOGO_ICON_PATH = path.join(APP_DIR, 'logo-icon.png');
 const ENV_PATH = fs.existsSync(path.join(DATA_DIR, '.env'))
   ? path.join(DATA_DIR, '.env')
   : path.join(APP_DIR, '.env');
@@ -36,6 +37,44 @@ if (!savedApiKey && fs.existsSync(ENV_PATH)) {
   } catch (e) {
     console.error('[init] Failed reading .env:', e.message);
   }
+}
+if (!savedApiKey && !process.env.RENDER) {
+  const localEngineEnv = path.join(__dirname, '..', 'legaly-lead-engine', '.env');
+  if (fs.existsSync(localEngineEnv)) {
+    try {
+      const m = fs.readFileSync(localEngineEnv, 'utf8').match(/^\s*GEMINI_API_KEY\s*=\s*([^\r\n]+)/m);
+      if (m) savedApiKey = m[1].trim().replace(/^["']|["']$/g, '');
+    } catch {}
+  }
+}
+
+function sanitizeCustomQuery(raw) {
+  return String(raw || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[\x00-\x1F\x7F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
+const CRM_STATUS_LABELS = {
+  new: 'Nový',
+  contacted: 'Osloveno',
+  replied: 'Odpověděl',
+  meeting: 'Schůzka',
+  closed: 'Uzavřeno'
+};
+
+function normalizeCrmStatus(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return 'new';
+  if (CRM_STATUS_LABELS[s]) return s;
+  if (/^(novy|nový|new)$/.test(s)) return 'new';
+  if (/^(osloven|osloveno|osloveny|oslovený|contacted|sent)$/.test(s)) return 'contacted';
+  if (/^(odpoved|odpověď|odpovedel|odpověděl|replied)$/.test(s)) return 'replied';
+  if (/^(schuzka|schůzka|meeting|domluveno)$/.test(s)) return 'meeting';
+  if (/^(uzavren|uzavřeno|done|won|lost|closed|nezajem|nezájem)$/.test(s)) return 'closed';
+  return 'new';
 }
 
 const GEMINI_CANDIDATES = [
@@ -459,7 +498,7 @@ function getLeadPrimaryPhoto(r) {
 
 function buildExcelCsvBuffer(items) {
   const header = [
-    'Datum zaevidovani', 'Nazev', 'Typ', 'Segment', 'Mesto', 'Adresa', 'Zdroje',
+    'Datum zaevidovani', 'Nazev', 'Stav', 'Poznamka', 'Typ', 'Segment', 'Mesto', 'Adresa', 'Zdroje',
     'Skore (/10)', 'Kategorie', 'Umisteni', 'Interier', 'Exterier',
     'E-maily', 'Telefony', 'Web', 'Instagram', 'Facebook', 'Firmy.cz',
     'ICO', 'ARES firma', 'Pravni forma', 'Justice.cz', 'Google Maps', 'Foto',
@@ -468,8 +507,9 @@ function buildExcelCsvBuffer(items) {
 
   const lines = [header];
   for (const r of items) {
+    const statusLabel = CRM_STATUS_LABELS[normalizeCrmStatus(r.crmStatus)] || 'Nový';
     lines.push([
-      r.savedAt, r.name, r.typ, r.segment, r.city, r.address, r.sources,
+      r.savedAt, r.name, statusLabel, r.crmNote || '', r.typ, r.segment, r.city, r.address, r.sources,
       r.icp_score, r.fit_category, r.placement, r.interior_eval, r.exterior_eval,
       r.emails, r.phones, r.website, r.instagram, r.facebook, r.firmyczUrl,
       r.ico, r.aresCompany, r.legalForm, r.justiceUrl, r.googleMapsUrl, getLeadPrimaryPhoto(r),
@@ -587,6 +627,8 @@ function colIndexToLetters(idx) {
 const XLSX_COLUMNS = [
   { header: 'Datum zaevidování', width: 18, get: r => r.savedAt },
   { header: 'Název', width: 28, get: r => r.name },
+  { header: 'Stav', width: 14, get: r => CRM_STATUS_LABELS[normalizeCrmStatus(r.crmStatus)] || 'Nový' },
+  { header: 'Poznámka', width: 32, get: r => r.crmNote || '' },
   { header: 'Typ', width: 18, get: r => r.typ },
   { header: 'Segment', width: 14, get: r => r.segment },
   { header: 'Město', width: 16, get: r => r.city },
@@ -1276,6 +1318,8 @@ const SHARED_SECRET = ''; // Volitelné: musí se shodovat s SHEET_SYNC_SECRET n
 const COLUMNS = [
   { key: 'savedAt', label: 'Datum zaevidování' },
   { key: 'name', label: 'Název' },
+  { key: 'crmStatusLabel', label: 'Stav' },
+  { key: 'crmNote', label: 'Poznámka' },
   { key: 'typ', label: 'Typ' },
   { key: 'segment', label: 'Segment' },
   { key: 'city', label: 'Město' },
@@ -1325,6 +1369,10 @@ function itemToRow_(item) {
   const photo = (Array.isArray(rec.images) && rec.images[0]) ? rec.images[0] : (rec.photo || '');
   return COLUMNS.map(function(c) {
     if (c.key === 'photo') return String(photo || '');
+    if (c.key === 'crmStatusLabel') {
+      const m = { new: 'Nový', contacted: 'Osloveno', replied: 'Odpověděl', meeting: 'Schůzka', closed: 'Uzavřeno' };
+      return m[rec.crmStatus] || rec.crmStatus || 'Nový';
+    }
     const v = rec[c.key];
     return v == null ? '' : v;
   });
@@ -1338,6 +1386,13 @@ function rowToItem_(row) {
     if (k === 'photo') {
       obj.images = v ? [String(v)] : [];
       obj.photo = String(v || '');
+    } else if (k === 'crmStatusLabel') {
+      const sv = String(v || '').toLowerCase();
+      if (sv.indexOf('oslo') >= 0) obj.crmStatus = 'contacted';
+      else if (sv.indexOf('odpov') >= 0) obj.crmStatus = 'replied';
+      else if (sv.indexOf('schůz') >= 0 || sv.indexOf('schuz') >= 0) obj.crmStatus = 'meeting';
+      else if (sv.indexOf('uzav') >= 0) obj.crmStatus = 'closed';
+      else obj.crmStatus = 'new';
     } else if (k === 'icp_score') {
       obj[k] = Number(v) || 0;
     } else {
@@ -1540,25 +1595,39 @@ function cleanDisplayTitle(rawTitle) {
 }
 
 // --- Discovery 1: Firmy.cz (JSON-LD + HTML fallback) ---
-async function discoverFirmycz(city, mode, rawSegment) {
+async function discoverFirmycz(city, mode, rawSegment, customQuery = '', limit = 15) {
   const segment = normalizeSegment(rawSegment, mode);
+  const cq = sanitizeCustomQuery(customQuery);
+  const maxPages = limit > 55 ? 4 : (limit > 25 ? 3 : 2);
   const urls = [];
+  if (cq) {
+    for (let pg = 1; pg <= maxPages; pg++) {
+      urls.push(`https://www.firmy.cz/?q=${encodeURIComponent(cq + ' ' + city)}${pg > 1 ? '&page=' + pg : ''}`);
+    }
+  }
   if (mode === 'artist') {
-    urls.push('https://www.firmy.cz/Remesla-a-sluzby/Umelecke-a-zabavni-sluzby/Umelci/Maliri-a-ilustratori/kraj-moravskoslezsky');
-    for (const q of ['mural art', 'graffiti na zakázku', 'umělecká malba na zeď']) {
+    if (!cq) urls.push('https://www.firmy.cz/Remesla-a-sluzby/Umelecke-a-zabavni-sluzby/Umelci/Maliri-a-ilustratori/kraj-moravskoslezsky');
+    const aQueries = cq ? ['mural art'] : ['mural art', 'graffiti na zakázku', 'umělecká malba na zeď'];
+    for (const q of aQueries) {
       urls.push(`https://www.firmy.cz/?q=${encodeURIComponent(q + ' ' + city)}`);
+      if (!cq && limit > 20) urls.push(`https://www.firmy.cz/?q=${encodeURIComponent(q + ' ' + city)}&page=2`);
     }
   } else {
-    const queries = segment === 'health'
+    const baseQueries = segment === 'health'
       ? ['zubní klinika stomatologie', 'soukromá klinika ordinace']
       : segment === 'lifestyle'
         ? ['tetovací studio tattoo', 'fitness centrum gym']
         : segment === 'office'
           ? ['architektonický ateliér studio', 'IT firma software marketingová agentura']
           : ['kavárna specialty coffee', 'bistro restaurace hotel'];
+    const queries = cq ? [baseQueries[0]] : baseQueries;
     for (const q of queries) {
       urls.push(`https://www.firmy.cz/?q=${encodeURIComponent(q + ' ' + city)}`);
-      urls.push(`https://www.firmy.cz/?q=${encodeURIComponent(q + ' ' + city)}&page=2`);
+      if (!cq) {
+        for (let pg = 2; pg <= maxPages; pg++) {
+          urls.push(`https://www.firmy.cz/?q=${encodeURIComponent(q + ' ' + city)}&page=${pg}`);
+        }
+      }
     }
   }
 
@@ -1666,9 +1735,16 @@ async function discoverFirmycz(city, mode, rawSegment) {
 }
 
 // --- Discovery 2: Seznam.cz Search (Web + Socials with strict deduplication) ---
-async function discoverSeznam(city, mode, rawSegment) {
+async function discoverSeznam(city, mode, rawSegment, customQuery = '', limit = 15) {
   const segment = normalizeSegment(rawSegment, mode);
-  const queries = mode === 'artist'
+  const cq = sanitizeCustomQuery(customQuery);
+  const queries = cq
+    ? [
+        `${cq} ${city}`,
+        `site:instagram.com ${cq} ${city}`,
+        `site:facebook.com ${cq} ${city}`
+      ]
+    : mode === 'artist'
     ? [
         `mural graffiti malba na zeď ${city}`,
         `autorské malby na zeď muralista street art ${city}`,
@@ -1700,8 +1776,14 @@ async function discoverSeznam(city, mode, rawSegment) {
             ];
 
   const byCanonical = new Map();
+  const fetchUrls = queries.map(q => `https://search.seznam.cz/?q=${encodeURIComponent(q)}`);
+  if (limit > 20) {
+    for (const q of queries.slice(0, 2)) {
+      fetchUrls.push(`https://search.seznam.cz/?q=${encodeURIComponent(q)}&from=10`);
+    }
+  }
   const pages = await Promise.allSettled(
-    queries.map(q => safeFetchText(`https://search.seznam.cz/?q=${encodeURIComponent(q)}`, 7500))
+    fetchUrls.map(u => safeFetchText(u, 7500))
   );
 
   for (const p of pages) {
@@ -1823,11 +1905,12 @@ async function resolveCityBbox(city) {
   return MSK_BBOX_MAP['ostrava'];
 }
 
-async function discoverOsm(city, mode, rawSegment, limit = 15) {
+async function discoverOsm(city, mode, rawSegment, limit = 15, customQuery = '') {
   const segment = normalizeSegment(rawSegment, mode);
+  const cq = sanitizeCustomQuery(customQuery);
   const bbox = await resolveCityBbox(city);
 
-  const filterExpr = mode === 'artist'
+  let filterExpr = mode === 'artist'
     ? `nwr["craft"="artist"](${bbox});`
     : segment === 'health'
       ? `nwr["amenity"~"^(dentist|clinic|doctors)$"](${bbox});nwr["healthcare"~"^(dentist|clinic|doctor|centre|physiotherapist)$"](${bbox});`
@@ -1837,7 +1920,19 @@ async function discoverOsm(city, mode, rawSegment, limit = 15) {
           ? `nwr["office"](${bbox});`
           : `nwr["amenity"~"^(cafe|restaurant|bar)$"](${bbox});nwr["tourism"="hotel"](${bbox});`;
 
-  const q = `[out:json][timeout:10];(${filterExpr});out center body ${Math.min(Math.max(limit * 4, 50), 90)};`;
+  if (cq && mode !== 'artist') {
+    const extraClauses = [];
+    if (/(barber|kadeř|kader|holič)/i.test(cq)) extraClauses.push(`nwr["shop"="hairdresser"](${bbox});`);
+    if (/cowork/i.test(cq)) extraClauses.push(`nwr["office"="coworking"](${bbox});`);
+    if (/veterin/i.test(cq)) extraClauses.push(`nwr["amenity"="veterinary"](${bbox});`);
+    if (/(hotel|penzion|boutique)/i.test(cq)) extraClauses.push(`nwr["tourism"~"^(hotel|guest_house)$"](${bbox});`);
+    if (/pivovar/i.test(cq)) extraClauses.push(`nwr["craft"="brewery"](${bbox});nwr["amenity"="pub"](${bbox});`);
+    if (/(jóga|yoga|pilates|gym|fitness|crossfit)/i.test(cq)) extraClauses.push(`nwr["leisure"~"^(fitness_centre|sports_centre)$"](${bbox});`);
+    if (/dětsk|detsk/i.test(cq)) extraClauses.push(`nwr["amenity"="cafe"]["kids_area"](${bbox});`);
+    if (extraClauses.length) filterExpr = extraClauses.join('');
+  }
+
+  const q = `[out:json][timeout:10];(${filterExpr});out center body ${Math.min(Math.max(limit * 4, 60), 180)};`;
   const out = [];
   const deadline = Date.now() + 11500;
 
@@ -1900,9 +1995,11 @@ async function discoverOsm(city, mode, rawSegment, limit = 15) {
     } catch {}
   }
 
-  // Nominatim search fallback if Overpass mirrors were rate-limited or sparse (business mode only)
-  if (mode !== 'artist' && out.length < 5) {
-    const nomTerms = segment === 'health'
+  // Nominatim search fallback if Overpass mirrors were rate-limited/sparse OR customQuery is specified
+  if (mode !== 'artist' && (cq || out.length < 5)) {
+    const nomTerms = cq
+      ? [cq]
+      : segment === 'health'
       ? ['zubní klinika', 'stomatologie', 'ordinace']
       : segment === 'lifestyle'
         ? ['fitness', 'tattoo']
@@ -1912,7 +2009,7 @@ async function discoverOsm(city, mode, rawSegment, limit = 15) {
 
     for (const term of nomTerms) {
       try {
-        const u = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(term + ' ' + city)}&countrycodes=cz&format=json&extratags=1&limit=${Math.min(limit, 15)}`;
+        const u = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(term + ' ' + city)}&countrycodes=cz&format=json&extratags=1&limit=${Math.min(Math.max(limit, 15), 40)}`;
         const r = await fetch(u, {
           headers: { 'User-Agent': 'LegalyLeadFinder/4.1 (https://legaly-lead-finder.onrender.com)', 'Accept': 'application/json' },
           signal: AbortSignal.timeout(4000)
@@ -1984,21 +2081,25 @@ function markGroundedModelDead(modelId, ttlMs = 15 * 60 * 1000) {
   deadGroundedModels.set(modelId, Date.now() + ttlMs);
 }
 
-async function discoverGeminiSearch(city, mode, rawSegment, apiKey, limit = 12) {
+async function discoverGeminiSearch(city, mode, rawSegment, apiKey, limit = 12, customQuery = '') {
   if (!apiKey) return [];
   const segment = normalizeSegment(rawSegment, mode);
-  const countWanted = Math.min(Math.max(limit + 4, 10), 18);
+  const cq = sanitizeCustomQuery(customQuery);
+  const countWanted = Math.min(Math.max(limit + 5, 12), 30);
 
-  const segDesc = segment === 'health'
+  const baseSegDesc = segment === 'health'
     ? 'soukromých zubních klinik, stomatologických center, dentálních hygien nebo soukromých lékařských klinik (VYLUČ státní/fakultní nemocnice a pojišťovny)'
     : segment === 'lifestyle'
       ? 'tetovacích studií (tattoo), moderních fitness center, crossfit/yoga studií nebo barbershopů/beauty salonů'
       : segment === 'office'
         ? 'soukromých architektonických ateliérů, interiérových/design studií, IT a softwarových firem, coworkingů nebo marketingových agentur'
         : 'soukromých kaváren, pražíren kávy, moderních bister, restaurací nebo boutique hotelů';
+  const segDesc = cq
+    ? `soukromých podniků zaměřených konkrétně na "${cq}" (v rámci segmentu: ${baseSegDesc})`
+    : baseSegDesc;
 
   const prompt = mode === 'artist'
-    ? `Pomocí vyhledávání najdi ${countWanted} skutečných muralistů, street-art a graffiti umělců, autorů zakázkových nástěnných maleb nebo ilustrátorů působících v lokalitě ${city} a Moravskoslezský kraj (nebo realizujících zakázkové malby na zeď v ČR včetně Ostravy/MSK).
+    ? `Pomocí vyhledávání najdi ${countWanted} skutečných muralistů, street-art a graffiti umělců, autorů zakázkových nástěnných maleb nebo ilustrátorů${cq ? ` zaměřených na "${cq}"` : ''} působících v lokalitě ${city} a Moravskoslezský kraj (nebo realizujících zakázkové malby na zeď v ČR včetně Ostravy/MSK).
 VYLUČ malíře pokojů, natěrače, e-shopy s plakáty/obrazy (posters.cz apod.), odstraňování graffiti, ZUŠ a státní galerie.
 Pro každého uveď na samostatný řádek PŘESNĚ tento formát oddělený svislítkem:
 NÁZEV | PŘÍMÁ_URL_WEBU_NEBO_INSTAGRAMU | MĚSTO_NEBO_ADRESA | KRÁTKÝ_POPIS_TVORBY
@@ -2019,7 +2120,7 @@ Pravidla: V poli URL vypiš skutečnou veřejnou adresu webu podniku (např. htt
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
           tools: [{ google_search: {} }],
-          generationConfig: { temperature: 0.1, maxOutputTokens: 2200 }
+          generationConfig: { temperature: 0.1, maxOutputTokens: countWanted > 18 ? 3200 : 2200 }
         }),
         signal: AbortSignal.timeout(16000)
       });
@@ -2116,18 +2217,23 @@ Pravidla: V poli URL vypiš skutečnou veřejnou adresu webu podniku (např. htt
 }
 
 // --- Combined Multi-Source Lead Discovery ---
-async function discoverLeads({ city, mode, segment: rawSegment, limit, dismissed }) {
+async function discoverLeads({ city, mode, segment: rawSegment, customQuery = '', limit, dismissed, excludeKeys = [] }) {
   const cleanCity = String(city || 'Ostrava').trim() || 'Ostrava';
   const cleanMode = mode === 'artist' ? 'artist' : 'business';
   const segment = normalizeSegment(rawSegment, cleanMode);
-  const wantedLimit = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 40);
+  const cleanCustomQuery = sanitizeCustomQuery(customQuery);
+  const wantedLimit = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 100);
 
   const regList = loadRegisteredLeads();
+  const excludedList = [
+    ...(Array.isArray(dismissed) ? dismissed : []),
+    ...(Array.isArray(excludeKeys) ? excludeKeys : [])
+  ];
   const tasks = [
-    discoverGeminiSearch(cleanCity, cleanMode, segment, savedApiKey, wantedLimit),
-    discoverFirmycz(cleanCity, cleanMode, segment),
-    discoverOsm(cleanCity, cleanMode, segment, wantedLimit),
-    discoverSeznam(cleanCity, cleanMode, segment)
+    discoverGeminiSearch(cleanCity, cleanMode, segment, savedApiKey, wantedLimit, cleanCustomQuery),
+    discoverFirmycz(cleanCity, cleanMode, segment, cleanCustomQuery, wantedLimit),
+    discoverOsm(cleanCity, cleanMode, segment, wantedLimit, cleanCustomQuery),
+    discoverSeznam(cleanCity, cleanMode, segment, cleanCustomQuery, wantedLimit)
   ];
 
   const settled = await Promise.allSettled(tasks);
@@ -2161,6 +2267,7 @@ async function discoverLeads({ city, mode, segment: rawSegment, limit, dismissed
         city: cleanCity,
         mode: cleanMode,
         segment,
+        customQuery: cleanCustomQuery,
         address: item.address || cleanCity,
         website: ensureHttpUrl(item.website) || '',
         phone: item.phone || '',
@@ -2197,7 +2304,7 @@ async function discoverLeads({ city, mode, segment: rawSegment, limit, dismissed
     }
   }
 
-  const unseen = Array.from(merged.values()).filter(l => !isLeadExcluded(l, regList, dismissed));
+  const unseen = Array.from(merged.values()).filter(l => !isLeadExcluded(l, regList, excludedList));
   if (!unseen.length) {
     return {
       ok: false,
@@ -3880,6 +3987,7 @@ async function enrichBatch(rawLeads) {
       city: p.lead.city,
       address: p.lead.address,
       segment: p.lead.segment,
+      custom_focus: p.lead.customQuery || undefined,
       sources: p.lead.sources,
       website: p.lead.website,
       scraped: p.scrape.scraped,
@@ -4070,6 +4178,8 @@ function buildRegisteredRecordFromInput(rawRec, fallbackSavedAt) {
     socialKey: sk,
     savedAt: String(rawRec.savedAt || fallbackSavedAt),
     name: nm,
+    crmStatus: normalizeCrmStatus(rawRec.crmStatus || rawRec.stav),
+    crmNote: String(rawRec.crmNote ?? rawRec.poznamka ?? '').trim().slice(0, 500),
     typ: String(rawRec.typ || 'Podnik'),
     segment: String(rawRec.segment || ''),
     city: String(rawRec.city || ''),
@@ -4119,6 +4229,22 @@ const server = http.createServer(async (req, res) => {
         'Content-Length': html.length
       });
       res.end(html);
+      return;
+    }
+
+    if (req.method === 'GET' && (urlPath === '/logo-icon.png' || urlPath === '/favicon.ico')) {
+      if (fs.existsSync(LOGO_ICON_PATH)) {
+        const iconBuf = await fs.promises.readFile(LOGO_ICON_PATH);
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Cache-Control': 'public, max-age=86400',
+          'Content-Length': iconBuf.length
+        });
+        res.end(iconBuf);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
       return;
     }
 
@@ -4388,6 +4514,32 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      if (act === 'update') {
+        const rawTarget = String(payload.key || payload.name || '').trim();
+        const normTarget = normalizeLeadName(rawTarget);
+        const found = reg.find(r =>
+          (rawTarget && r.key === rawTarget) ||
+          (normTarget && (r.key === normTarget || normalizeLeadName(r.name) === normTarget))
+        );
+        if (!found) {
+          sendJson(res, { ok: false, error: 'Záznam nebyl nalezen.' }, 404);
+          return;
+        }
+        if (payload.crmStatus !== undefined) {
+          found.crmStatus = normalizeCrmStatus(payload.crmStatus);
+        }
+        if (payload.crmNote !== undefined) {
+          found.crmNote = String(payload.crmNote || '').trim().slice(0, 500);
+        }
+        saveRegisteredLeads(reg);
+        const cfg = loadSheetSyncConfig();
+        if (cfg.webhookUrl) {
+          pushToSheetWebhook('upsert', { item: found }, cfg).catch(() => {});
+        }
+        sendJson(res, { ok: true, updated: found, count: reg.length, items: reg });
+        return;
+      }
+
       if (act === 'sync') {
         // Restore webhook config from client if server restarted / woke from Render sleep
         const curCfg = loadSheetSyncConfig();
@@ -4501,6 +4653,8 @@ const server = http.createServer(async (req, res) => {
         socialKey: sk,
         savedAt,
         name: nm,
+        crmStatus: normalizeCrmStatus(payload.crmStatus || ld.crmStatus || item.crmStatus),
+        crmNote: String(payload.crmNote ?? ld.crmNote ?? item.crmNote ?? '').trim().slice(0, 500),
         typ: ld.mode === 'artist' ? 'Umělec / muralista' : 'Podnik',
         segment: normalizeSegment(ld.segment, ld.mode),
         city: ld.city || '',
@@ -4544,8 +4698,10 @@ const server = http.createServer(async (req, res) => {
         city: p.city || 'Ostrava',
         mode: p.mode || 'business',
         segment: p.segment || 'gastro',
+        customQuery: sanitizeCustomQuery(p.customQuery),
         limit: parseInt(p.limit || '10', 10),
-        dismissed: Array.isArray(p.dismissed) ? p.dismissed : []
+        dismissed: Array.isArray(p.dismissed) ? p.dismissed : [],
+        excludeKeys: Array.isArray(p.excludeKeys) ? p.excludeKeys : []
       });
       sendJson(res, out);
       return;
