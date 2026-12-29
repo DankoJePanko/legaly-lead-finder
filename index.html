@@ -421,6 +421,8 @@
       color: var(--text-secondary);
       font-size: 0.82rem;
       font-weight: 650;
+      text-decoration: none;
+      white-space: nowrap;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
@@ -2859,9 +2861,14 @@
           </div>
         </div>
 
-        <button type="button" class="sync-pill-btn" id="headerSyncBtn" aria-label="Synchronizace se sdílenou cloudovou tabulkou">
+        <a class="sync-pill-btn connected" id="headerOpenSheetLink" href="https://docs.google.com/spreadsheets/d/1ya-_xV0jtUjjwQaVisVs_TuLo9t_x-sBgKL0QZI6Au4/edit" target="_blank" rel="noopener noreferrer" title="Otevřít společnou Google tabulku týmu Legály v novém okně">
+          <span aria-hidden="true">📊</span>
+          <span>Sdílená tabulka ↗</span>
+        </a>
+
+        <button type="button" class="sync-pill-btn" id="headerSyncBtn" aria-label="Synchronizace se sdílenou cloudovou tabulkou" title="Nastavení synchronizace a načtení dat z Google tabulky">
           <span class="status-dot" aria-hidden="true"></span>
-          <span id="headerSyncLabel">Připojit tabulku</span>
+          <span id="headerSyncLabel">Sync</span>
         </button>
 
         <button type="button" class="btn-icon" id="themeToggleBtn" aria-label="Přepnout světlý a tmavý motiv" title="Přepnout světlý / tmavý motiv">
@@ -3101,11 +3108,11 @@
       </div>
 
       <details class="sync-guide">
-        <summary>Návod: Jak připojit Google Sheets za 60 sekund</summary>
+        <summary>Návod: Jak aktivovat automatický zápis do sdílené Google tabulky (30 sekund)</summary>
         <ol>
-          <li>Otevři svůj <strong>Google Sheet</strong> (novou nebo existující tabulku pro leady Legály).</li>
-          <li>V horním menu klikni na <strong>Rozšíření → Apps Script</strong> a smaž výchozí kód v <code>Code.gs</code>.</li>
-          <li>Klikni níže na <strong>Zkopírovat Google Apps Script</strong>, vlož kód do editoru a ulož (<code>Ctrl+S</code>).</li>
+          <li>Otevři připojenou <strong><a href="https://docs.google.com/spreadsheets/d/1ya-_xV0jtUjjwQaVisVs_TuLo9t_x-sBgKL0QZI6Au4/edit" target="_blank" rel="noopener noreferrer">Sdílenou Google tabulku Legály ↗</a></strong> (čtení z ní je již aktivní pro všechny uživatele).</li>
+          <li>V horním menu tabulky klikni na <strong>Rozšíření → Apps Script</strong> a smaž výchozí kód v <code>Code.gs</code>.</li>
+          <li>Klikni níže na <strong>Zkopírovat Google Apps Script</strong> (obsahuje už předvyplněné ID této tabulky), vlož kód do editoru a ulož (<code>Ctrl+S</code>).</li>
           <li>Klikni na <strong>Nasadit → Nové nasazení → Webová aplikace</strong> (<em>Spustit jako: Já</em>, <em>Kdo má přístup: Kdokoli</em>), zkopíruj URL a vlož ji výše do pole <strong>Webhook URL</strong>.</li>
         </ol>
         <button type="button" class="btn btn-secondary" id="btnCopyAppsScript">Zkopírovat Google Apps Script</button>
@@ -3159,6 +3166,7 @@
     const REG_BACKUP_STORAGE_KEY = 'legaly_registered_backup_v1';
     const REG_REMOVED_STORAGE_KEY = 'legaly_registered_removed_v1';
     const SHEET_SYNC_STORAGE_KEY = 'legaly_sheet_sync_v1';
+    const DEFAULT_SHARED_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1ya-_xV0jtUjjwQaVisVs_TuLo9t_x-sBgKL0QZI6Au4/edit';
     const THEME_STORAGE_KEY = 'legaly_theme_v2';
     const DENSITY_STORAGE_KEY = 'legaly_density_v1';
     const LIMIT_STORAGE_KEY = 'legaly_limit_v1';
@@ -3237,9 +3245,11 @@
 
     let sheetSyncStatus = {
       configured: false,
-      provider: '',
-      sheetUrl: '',
+      readConnected: true,
+      provider: 'google_sheets',
+      sheetUrl: DEFAULT_SHARED_SHEET_URL,
       hasWebhook: false,
+      sharedWebhookUrl: '',
       maskedUrl: '',
       lastSyncAt: '',
       lastSyncStatus: '',
@@ -3677,7 +3687,15 @@
     }
 
     /* Sheet Sync Modal */
+    function getResolvedSharedSheetUrl() {
+      return ensureHttpUrl(sheetSyncStatus.sheetUrl || loadLocalSheetSync().sheetUrl || DEFAULT_SHARED_SHEET_URL) || DEFAULT_SHARED_SHEET_URL;
+    }
+
     function updateSyncPill() {
+      const openLink = document.getElementById('headerOpenSheetLink');
+      if (openLink) {
+        openLink.href = getResolvedSharedSheetUrl();
+      }
       const btn = document.getElementById('headerSyncBtn');
       const lbl = document.getElementById('headerSyncLabel');
       if (!btn || !lbl) return;
@@ -3688,8 +3706,10 @@
           lbl.textContent = 'Sync: chyba';
         } else {
           btn.classList.add('connected');
-          lbl.textContent = 'Tabulka připojena';
+          lbl.textContent = 'Živý sync';
         }
+      } else if (sheetSyncStatus.readConnected) {
+        lbl.textContent = 'Sync';
       } else {
         lbl.textContent = 'Připojit tabulku';
       }
@@ -3699,15 +3719,21 @@
       const box = document.getElementById('syncStatusBox');
       if (!box) return;
       const st = sheetSyncStatus || {};
-      const sheetLink = ensureHttpUrl(st.sheetUrl || loadLocalSheetSync().sheetUrl);
-      const badge = st.configured
-        ? (st.lastError
-            ? '<span class="tag t-mid">Připojeno (poslední sync s chybou)</span>'
-            : '<span class="tag t-high">● Připojeno</span>')
-        : '<span class="tag t-low">Nepřipojeno</span>';
+      const sheetLink = getResolvedSharedSheetUrl();
+      let badge = '<span class="tag t-low">Nepřipojeno</span>';
+      if (st.configured) {
+        badge = st.lastError
+          ? '<span class="tag t-mid">Obousměrný sync (poslední pokus s chybou)</span>'
+          : '<span class="tag t-high">● Obousměrný živý sync aktivní</span>';
+      } else if (st.readConnected) {
+        badge = '<span class="tag t-high">● Sdílená Google tabulka připojena (automatické čtení)</span>';
+      }
       const lockedBadge = st.isEnvLocked ? ' <span class="tag t-place">Řízeno serverem (ENV)</span>' : '';
 
       let html = `<div><strong>Stav:</strong> ${badge}${lockedBadge}</div>`;
+      if (!st.configured && st.readConnected) {
+        html += `<div style="color:var(--muted); font-size:0.8rem;">Všichni uživatelé mají přímý přístup ke sdílené tabulce a načítání leadů z tabulky funguje okamžitě. Pro automatický zápis nových leadů na pozadí stačí 1× vložit Webhook URL z Apps Scriptu níže.</div>`;
+      }
       if (st.maskedUrl) {
         html += `<div style="color:var(--muted);"><strong>Webhook:</strong> <code>${esc(st.maskedUrl)}</code></div>`;
       }
@@ -3718,7 +3744,7 @@
         html += `<div style="color:var(--danger-fg);"><strong>Poslední chyba:</strong> ${esc(st.lastError)}</div>`;
       }
       if (sheetLink) {
-        html += `<div><a href="${esc(sheetLink)}" target="_blank" rel="noopener noreferrer">↗ Otevřít připojenou tabulku</a></div>`;
+        html += `<div><a href="${esc(sheetLink)}" target="_blank" rel="noopener noreferrer">📊 Otevřít sdílenou Google tabulku ↗</a></div>`;
       }
       box.innerHTML = html;
 
@@ -3731,7 +3757,7 @@
       if (shInput) shInput.disabled = Boolean(st.isEnvLocked);
       if (saveBtn) saveBtn.disabled = Boolean(st.isEnvLocked);
       if (pushBtn) pushBtn.disabled = !st.configured;
-      if (pullBtn) pullBtn.disabled = !st.configured;
+      if (pullBtn) pullBtn.disabled = !(st.configured || st.readConnected);
     }
 
     async function refreshSheetSyncStatus(autoRestoreFromLocal = false) {
@@ -3740,12 +3766,17 @@
         if (st && st.ok) {
           sheetSyncStatus = st;
           const localSync = loadLocalSheetSync();
-          if (autoRestoreFromLocal && !st.configured && !st.isEnvLocked && localSync.webhookUrl) {
+          if (st.sharedWebhookUrl && !localSync.webhookUrl) {
+            saveLocalSheetSync({
+              webhookUrl: st.sharedWebhookUrl,
+              sheetUrl: st.sheetUrl || DEFAULT_SHARED_SHEET_URL
+            });
+          } else if (autoRestoreFromLocal && !st.configured && !st.isEnvLocked && localSync.webhookUrl) {
             try {
               const restored = await fetchJson('/api/sheet-sync/config', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ webhookUrl: localSync.webhookUrl, sheetUrl: localSync.sheetUrl || '' })
+                body: JSON.stringify({ webhookUrl: localSync.webhookUrl, sheetUrl: localSync.sheetUrl || st.sheetUrl || DEFAULT_SHARED_SHEET_URL })
               }, 15000);
               if (restored && restored.ok) {
                 const st2 = await fetchJson('/api/sheet-sync/status', { cache: 'no-store' }, 15000);
@@ -3837,7 +3868,7 @@
         showToast('Chyba při odesílání do tabulky: ' + e.message, 'warn');
         await refreshSheetSyncStatus(false);
       } finally {
-        if (btn) btn.disabled = !sheetSyncStatus.configured;
+        if (btn) btn.disabled = !(sheetSyncStatus.configured || sheetSyncStatus.readConnected);
       }
     }
 
@@ -3865,7 +3896,7 @@
         showToast('Chyba při načítání z tabulky: ' + e.message, 'warn');
         await refreshSheetSyncStatus(false);
       } finally {
-        if (btn) btn.disabled = !sheetSyncStatus.configured;
+        if (btn) btn.disabled = !(sheetSyncStatus.configured || sheetSyncStatus.readConnected);
       }
     }
 
@@ -3910,9 +3941,10 @@
         desc: 'Na kartě najdeš ověřené fotky, kontakty a návrh e-mailu i DM. Tlačítko <strong>✉️ Oslovit</strong> rovnou otevře e-mail, <strong>✓ Zaevidovat</strong> (<kbd>r</kbd>) uloží lead do týmové databáze a <strong>Odložit</strong> (<kbd>d</kbd>) ho skryje.'
       },
       {
-        selector: '#headerSyncBtn',
-        title: '5. Mini CRM, Excel (.xlsx) & Cloud Tabulka',
-        desc: 'V záložce <strong>Zaevidované</strong> můžeš u leadů měnit stav oslovení (Nový → Osloveno → Schůzka), přidávat poznámky, stahovat <strong>Excel (.xlsx)</strong> a přes <strong>Připojit tabulku</strong> zapnout živou synchronizaci s Google Sheets nebo Excel Online.'
+        selector: '#headerOpenSheetLink',
+        altSelector: '#headerSyncBtn',
+        title: '5. Sdílená Google tabulka, Mini CRM & Excel (.xlsx)',
+        desc: 'Tlačítko <strong>📊 Sdílená tabulka ↗</strong> otevře společný Google Sheet pro všechny uživatele aplikace (s živým KPI přehledem a 30 sloupci). V záložce <strong>Zaevidované</strong> můžeš měnit CRM stavy (Nový → Osloveno → Schůzka), psát poznámky a stahovat <strong>Excel (.xlsx)</strong>.'
       }
     ];
 
@@ -5101,16 +5133,19 @@
       if (currentView === 'registered') {
         list.classList.add('single-col');
         const regList = getFilteredRegistered();
+        const sharedSheetHref = getResolvedSharedSheetUrl();
         const headerHtml = `
           <div class="section-header-card">
             <div>
               <strong style="font-size:0.95rem;">Zaevidované leady týmu Legály (${registeredItems.length})</strong>
-              <div style="color:var(--muted); font-size:0.82rem; margin-top:2px;">Společná databáze pro celý tým — duplicity se při dalším hledání automaticky přeskakují.</div>
+              <div style="color:var(--muted); font-size:0.82rem; margin-top:2px;">Společná databáze pro všechny uživatele — duplicity se při dalším hledání automaticky přeskakují.</div>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <a class="btn btn-primary" href="/api/registered/xlsx" download="Zaevidovane_leady_Legaly.xlsx">Stáhnout Excel (.xlsx)</a>
-              <button type="button" class="btn btn-secondary" data-action="open-sync">Sync Tabulka</button>
-              <a class="btn btn-secondary" href="/api/registered/excel" download="Zaevidovane_leady_Legaly.csv">Stáhnout CSV</a>
+              <a class="btn btn-primary" href="${esc(sharedSheetHref)}" target="_blank" rel="noopener noreferrer">📊 Otevřít Google Sheet ↗</a>
+              <button type="button" class="btn btn-secondary" data-action="pull-sheet">🔄 Načíst z tabulky</button>
+              <a class="btn btn-secondary" href="/api/registered/xlsx" download="Zaevidovane_leady_Legaly.xlsx">Excel (.xlsx)</a>
+              <button type="button" class="btn btn-secondary" data-action="open-sync">Nastavení syncu</button>
+              <a class="btn btn-secondary" href="/api/registered/excel" download="Zaevidovane_leady_Legaly.csv">CSV</a>
             </div>
           </div>`;
 
@@ -6003,6 +6038,8 @@
           clearAllLocalDismissed();
         } else if (action === 'open-sync') {
           openSyncModal();
+        } else if (action === 'pull-sheet') {
+          pullFromSheet();
         } else if (action === 'run-search') {
           runSearch();
         } else if (action === 'crm-filter') {

@@ -27,6 +27,9 @@ const ENV_SHEET_SYNC_URL = (process.env.SHEET_SYNC_URL || '').trim();
 const ENV_SHEET_SYNC_SECRET = (process.env.SHEET_SYNC_SECRET || '').trim();
 const ENV_SHEET_URL = (process.env.SHEET_URL || '').trim();
 
+const DEFAULT_SHARED_SHEET_ID = '1ya-_xV0jtUjjwQaVisVs_TuLo9t_x-sBgKL0QZI6Au4';
+const DEFAULT_SHARED_SHEET_URL = `https://docs.google.com/spreadsheets/d/${DEFAULT_SHARED_SHEET_ID}/edit`;
+
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB cap
 
 let savedApiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -502,7 +505,7 @@ function buildExcelCsvBuffer(items) {
     'Skore (/10)', 'Kategorie', 'Umisteni', 'Interier', 'Exterier',
     'E-maily', 'Telefony', 'Web', 'Instagram', 'Facebook', 'Firmy.cz',
     'ICO', 'ARES firma', 'Pravni forma', 'Justice.cz', 'Google Maps', 'Foto',
-    'Predmet e-mailu', 'Navrh e-mailu', 'Otvirak hovoru / DM'
+    'Predmet e-mailu', 'Navrh e-mailu', 'Otvirak hovoru / DM', 'Interni klic'
   ].map(csvCell).join(';');
 
   const lines = [header];
@@ -513,7 +516,7 @@ function buildExcelCsvBuffer(items) {
       r.icp_score, r.fit_category, r.placement, r.interior_eval, r.exterior_eval,
       r.emails, r.phones, r.website, r.instagram, r.facebook, r.firmyczUrl,
       r.ico, r.aresCompany, r.legalForm, r.justiceUrl, r.googleMapsUrl, getLeadPrimaryPhoto(r),
-      r.emailSubject, r.emailBody, r.callOpener
+      r.emailSubject, r.emailBody, r.callOpener, r.key || normalizeLeadName(r.name)
     ].map(csvCell).join(';'));
   }
   return Buffer.from('\uFEFF' + lines.join('\r\n'), 'utf8');
@@ -653,7 +656,8 @@ const XLSX_COLUMNS = [
   { header: 'Foto', width: 34, get: r => getLeadPrimaryPhoto(r) },
   { header: 'Předmět e-mailu', width: 32, get: r => r.emailSubject },
   { header: 'Návrh e-mailu', width: 46, get: r => r.emailBody },
-  { header: 'Otvírák hovoru / DM', width: 38, get: r => r.callOpener }
+  { header: 'Otvírák hovoru / DM', width: 38, get: r => r.callOpener },
+  { header: 'Interní klíč', width: 22, get: r => r.key || normalizeLeadName(r.name) }
 ];
 
 function buildRegisteredXlsxBuffer(items) {
@@ -726,7 +730,7 @@ function buildRegisteredXlsxBuffer(items) {
   <fills count="3">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF0617B8"/><bgColor indexed="64"/></patternFill></fill>
   </fills>
   <borders count="2">
     <border><left/><right/><top/><bottom/><diagonal/></border>
@@ -1139,7 +1143,7 @@ function loadSheetSyncConfig() {
 
   const isEnvLocked = Boolean(ENV_SHEET_SYNC_URL);
   const webhookUrl = isEnvLocked ? ENV_SHEET_SYNC_URL : String(fileCfg.webhookUrl || '').trim();
-  const sheetUrl = (ENV_SHEET_URL || String(fileCfg.sheetUrl || '')).trim();
+  const sheetUrl = (ENV_SHEET_URL || String(fileCfg.sheetUrl || '')).trim() || DEFAULT_SHARED_SHEET_URL;
   const secret = (ENV_SHEET_SYNC_SECRET || String(fileCfg.secret || '')).trim();
   const provider = detectSheetProvider(webhookUrl, fileCfg.provider);
 
@@ -1194,14 +1198,28 @@ function validateWebhookUrl(rawUrl, isRemote) {
   return { ok: false, error: 'Webhook URL musí používat HTTPS (https://...).' };
 }
 
+function extractGoogleSheetId(urlOrId) {
+  const s = String(urlOrId || '').trim();
+  if (!s) return '';
+  const m = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/);
+  if (m) return m[1];
+  if (/^[a-zA-Z0-9_-]{25,60}$/.test(s)) return s;
+  return '';
+}
+
 function getSheetSyncStatusPayload() {
   const cfg = loadSheetSyncConfig();
+  const resolvedSheetUrl = cfg.sheetUrl || DEFAULT_SHARED_SHEET_URL;
+  const sheetId = extractGoogleSheetId(resolvedSheetUrl);
   return {
     ok: true,
     configured: Boolean(cfg.webhookUrl),
+    readConnected: Boolean(cfg.webhookUrl || sheetId),
     provider: cfg.provider,
-    sheetUrl: cfg.sheetUrl,
+    sheetUrl: resolvedSheetUrl,
+    defaultSheetUrl: DEFAULT_SHARED_SHEET_URL,
     hasWebhook: Boolean(cfg.webhookUrl),
+    sharedWebhookUrl: (!cfg.isEnvLocked && cfg.webhookUrl) ? cfg.webhookUrl : '',
     maskedUrl: maskWebhookUrl(cfg.webhookUrl),
     lastSyncAt: sheetSyncState.lastSyncAt,
     lastSyncStatus: sheetSyncState.lastSyncStatus,
@@ -1308,10 +1326,232 @@ async function pullFromSheetWebhook(cfgOverride = null) {
   }
 }
 
+function parseCsvRows(csvText) {
+  const text = String(csvText || '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r') {
+      if (text[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
+const CSV_HEADER_KEY_MAP = {
+  'datum zaevidovani': 'savedAt',
+  'nazev': 'name',
+  'stav': 'crmStatus',
+  'poznamka': 'crmNote',
+  'typ': 'typ',
+  'segment': 'segment',
+  'mesto': 'city',
+  'adresa': 'address',
+  'zdroje': 'sources',
+  'skore (/10)': 'icp_score',
+  'skore': 'icp_score',
+  'kategorie': 'fit_category',
+  'umisteni': 'placement',
+  'interier': 'interior_eval',
+  'exterier': 'exterior_eval',
+  'e-maily': 'emails',
+  'emaily': 'emails',
+  'telefony': 'phones',
+  'web': 'website',
+  'instagram': 'instagram',
+  'facebook': 'facebook',
+  'firmy.cz': 'firmyczUrl',
+  'ico': 'ico',
+  'ares firma': 'aresCompany',
+  'pravni forma': 'legalForm',
+  'justice.cz': 'justiceUrl',
+  'google maps': 'googleMapsUrl',
+  'foto': 'photo',
+  'predmet e-mailu': 'emailSubject',
+  'navrh e-mailu': 'emailBody',
+  'otvirak hovoru / dm': 'callOpener',
+  'interni klic': 'key'
+};
+
+function normalizeCsvHeaderLabel(s) {
+  return String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function pullFromPublicGoogleSheetCsv(sheetUrlOrId) {
+  const sheetId = extractGoogleSheetId(sheetUrlOrId || DEFAULT_SHARED_SHEET_ID);
+  if (!sheetId) {
+    return { ok: false, status: 0, items: [], error: 'Neplatné ID Google tabulky.' };
+  }
+
+  const csvUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent('Zaevidované leady')}`;
+  try {
+    const resp = await fetch(csvUrl, {
+      method: 'GET',
+      headers: {
+        'Accept': 'text/csv, text/plain, */*',
+        'User-Agent': 'LegalyLeadFinder/4.3'
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(10000)
+    });
+
+    const text = await resp.text().catch(() => '');
+    if (!resp.ok || /^\s*<!doctype\s+html/i.test(text) || /^\s*<html/i.test(text)) {
+      const errMsg = !resp.ok
+        ? `Google Sheets CSV HTTP ${resp.status}`
+        : 'Google tabulka není veřejně přístupná ke čtení (zkontrolujte oprávnění sdílení).';
+      sheetSyncState.lastSyncAt = formatPragueTimestamp();
+      sheetSyncState.lastSyncStatus = 'error';
+      sheetSyncState.lastError = errMsg;
+      return { ok: false, status: resp.status, items: [], error: errMsg };
+    }
+
+    const rows = parseCsvRows(text);
+    if (!rows.length) {
+      sheetSyncState.lastSyncAt = formatPragueTimestamp();
+      sheetSyncState.lastSyncStatus = 'ok';
+      sheetSyncState.lastError = null;
+      return { ok: true, status: resp.status, items: [], mode: 'public_csv', error: null };
+    }
+
+    const headerKeys = rows[0].map((hdr) => CSV_HEADER_KEY_MAP[normalizeCsvHeaderLabel(hdr)] || '');
+    const items = [];
+    for (let r = 1; r < rows.length; r++) {
+      const row = rows[r];
+      if (!Array.isArray(row) || !row.length) continue;
+      const obj = {};
+      for (let c = 0; c < row.length; c++) {
+        const key = headerKeys[c];
+        if (!key) continue;
+        const val = String(row[c] ?? '').trim();
+        if (key === 'icp_score') {
+          obj[key] = Number(val.replace(',', '.')) || 0;
+        } else {
+          obj[key] = val;
+        }
+      }
+      if (!obj.name) continue;
+      items.push(obj);
+    }
+
+    sheetSyncState.lastSyncAt = formatPragueTimestamp();
+    sheetSyncState.lastSyncStatus = 'ok';
+    sheetSyncState.lastError = null;
+    return { ok: true, status: resp.status, items, mode: 'public_csv', error: null };
+  } catch (e) {
+    const errMsg = e.message || 'Chyba spojení s Google tabulkou';
+    sheetSyncState.lastSyncAt = formatPragueTimestamp();
+    sheetSyncState.lastSyncStatus = 'error';
+    sheetSyncState.lastError = errMsg;
+    return { ok: false, status: 0, items: [], error: errMsg };
+  }
+}
+
+let initialSheetHydrationDone = false;
+let activeSheetHydrationPromise = null;
+
+async function hydrateRegisteredFromSharedSheetOnce(removedSet = new Set()) {
+  if (initialSheetHydrationDone) {
+    return { ok: true, importedCount: 0, items: loadRegisteredLeads() };
+  }
+  if (activeSheetHydrationPromise) {
+    return activeSheetHydrationPromise;
+  }
+
+  activeSheetHydrationPromise = (async () => {
+    try {
+      const existing = loadRegisteredLeads();
+      if (existing.length > 0) {
+        initialSheetHydrationDone = true;
+        return { ok: true, importedCount: 0, items: existing };
+      }
+
+      const cfg = loadSheetSyncConfig();
+      const pullRes = cfg.webhookUrl
+        ? await pullFromSheetWebhook(cfg)
+        : (extractGoogleSheetId(cfg.sheetUrl)
+            ? await pullFromPublicGoogleSheetCsv(cfg.sheetUrl)
+            : { ok: false, items: [] });
+
+      initialSheetHydrationDone = true;
+      if (!pullRes.ok || !Array.isArray(pullRes.items) || !pullRes.items.length) {
+        return { ok: Boolean(pullRes.ok), importedCount: 0, items: loadRegisteredLeads() };
+      }
+
+      const current = loadRegisteredLeads();
+      const ts = formatPragueTimestamp();
+      let added = 0;
+      for (const rawInc of pullRes.items) {
+        if (!rawInc || typeof rawInc !== 'object') continue;
+        const built = buildRegisteredRecordFromInput(rawInc, ts);
+        if (!built || removedSet.has(built.key)) continue;
+        if (findMatchingRegistered(built.key, built.ico, built.domainKey, built.socialKey, current)) continue;
+        current.push(built);
+        added++;
+      }
+
+      if (added > 0) {
+        current.sort((a, b) => String(b.savedAt || '').localeCompare(String(a.savedAt || '')));
+        saveRegisteredLeads(current);
+      }
+      return { ok: true, importedCount: added, items: current };
+    } catch {
+      initialSheetHydrationDone = true;
+      return { ok: false, importedCount: 0, items: loadRegisteredLeads() };
+    } finally {
+      activeSheetHydrationPromise = null;
+    }
+  })();
+
+  return activeSheetHydrationPromise;
+}
+
 function buildGoogleAppsScriptCode() {
   return `// Legaly Lead Finder — Google Sheets Live Sync (Code.gs)
-// Postup: Google Sheet -> Rozšíření -> Apps Script -> vložit tento kód -> Nasadit -> Nové nasazení -> Webová aplikace (Spustit jako: Já, Přístup: Kdokoli)
+// Postup: Otevřete sdílenou Google tabulku (${DEFAULT_SHARED_SHEET_URL})
+// -> Rozšíření -> Apps Script -> vložte tento kód -> Nasadit -> Nové nasazení -> Webová aplikace (Spustit jako: Já, Přístup: Kdokoli)
 
+const SPREADSHEET_ID = '${DEFAULT_SHARED_SHEET_ID}';
 const SHEET_NAME = 'Zaevidované leady';
 const SHARED_SECRET = ''; // Volitelné: musí se shodovat s SHEET_SYNC_SECRET na serveru
 
@@ -1349,14 +1589,14 @@ const COLUMNS = [
 ];
 
 function getOrCreateSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = SPREADSHEET_ID ? SpreadsheetApp.openById(SPREADSHEET_ID) : SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(SHEET_NAME);
   if (!sh) sh = ss.insertSheet(SHEET_NAME);
   if (sh.getLastRow() === 0) {
     const headers = COLUMNS.map(function(c) { return c.label; });
     sh.getRange(1, 1, 1, headers.length).setValues([headers]);
     sh.getRange(1, 1, 1, headers.length)
-      .setBackground('#1E293B')
+      .setBackground('#0617B8')
       .setFontColor('#FFFFFF')
       .setFontWeight('bold');
     sh.setFrozenRows(1);
@@ -4318,7 +4558,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && (urlPath === '/api/registered' || urlPath === '/api/seen')) {
-      const items = loadRegisteredLeads();
+      let items = loadRegisteredLeads();
+      if (items.length === 0 && !initialSheetHydrationDone) {
+        const hydrated = await hydrateRegisteredFromSharedSheetOnce();
+        items = hydrated.items;
+      }
       sendJson(res, { ok: true, count: items.length, items, excelFile: 'Zaevidovane_leady_Legaly.csv' });
       return;
     }
@@ -4352,7 +4596,16 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (rawWebhook === '') {
-        saveSheetSyncConfig({ webhookUrl: '', sheetUrl: '', provider: 'google_sheets', secret: '' });
+        let fallbackSheetUrl = DEFAULT_SHARED_SHEET_URL;
+        if (rawSheetUrl) {
+          const candidateSheet = ensureHttpUrl(rawSheetUrl);
+          if (!candidateSheet) {
+            sendJson(res, { ok: false, error: 'Neplatný odkaz na tabulku (sheetUrl).' }, 400);
+            return;
+          }
+          fallbackSheetUrl = candidateSheet;
+        }
+        saveSheetSyncConfig({ webhookUrl: '', sheetUrl: fallbackSheetUrl, provider: 'google_sheets', secret: '' });
         sheetSyncState.lastSyncStatus = 'idle';
         sheetSyncState.lastError = null;
         sendJson(res, getSheetSyncStatusPayload());
@@ -4365,7 +4618,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      let cleanSheetUrl = '';
+      let cleanSheetUrl = DEFAULT_SHARED_SHEET_URL;
       if (rawSheetUrl) {
         cleanSheetUrl = ensureHttpUrl(rawSheetUrl);
         if (!cleanSheetUrl) {
@@ -4419,11 +4672,14 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && urlPath === '/api/sheet-sync/pull') {
       const payload = await readJsonBody(req);
       const cfg = loadSheetSyncConfig();
-      if (!cfg.webhookUrl) {
-        sendJson(res, { ok: false, error: 'Nejprve nastavte Webhook URL pro synchronizaci tabulky.' }, 400);
+      const hasSheetId = Boolean(extractGoogleSheetId(cfg.sheetUrl));
+      if (!cfg.webhookUrl && !hasSheetId) {
+        sendJson(res, { ok: false, error: 'Nejprve nastavte odkaz na Google tabulku nebo Webhook URL.' }, 400);
         return;
       }
-      const pullRes = await pullFromSheetWebhook(cfg);
+      const pullRes = cfg.webhookUrl
+        ? await pullFromSheetWebhook(cfg)
+        : await pullFromPublicGoogleSheetCsv(cfg.sheetUrl);
       if (!pullRes.ok) {
         sendJson(res, { ok: false, error: pullRes.error || 'Nepodařilo se načíst data z tabulky.' }, 502);
         return;
@@ -4586,27 +4842,13 @@ const server = http.createServer(async (req, res) => {
         }
 
         const activeCfg = loadSheetSyncConfig();
-        if (activeCfg.webhookUrl) {
-          if (restoredCount > 0) {
-            pushToSheetWebhook('replace_all', { items: reg }, activeCfg).catch(() => {});
-          } else if (reg.length === 0) {
-            pullFromSheetWebhook(activeCfg).then((pullRes) => {
-              if (!pullRes.ok || !pullRes.items.length) return;
-              const current = loadRegisteredLeads();
-              let added = 0;
-              const ts = formatPragueTimestamp();
-              for (const rawInc of pullRes.items) {
-                const built = buildRegisteredRecordFromInput(rawInc, ts);
-                if (!built || removedSet.has(built.key)) continue;
-                if (findMatchingRegistered(built.key, built.ico, built.domainKey, built.socialKey, current)) continue;
-                current.push(built);
-                added++;
-              }
-              if (added > 0) {
-                current.sort((a, b) => String(b.savedAt || '').localeCompare(String(a.savedAt || '')));
-                saveRegisteredLeads(current);
-              }
-            }).catch(() => {});
+        if (activeCfg.webhookUrl && restoredCount > 0) {
+          pushToSheetWebhook('replace_all', { items: reg }, activeCfg).catch(() => {});
+        } else if (reg.length === 0 && !initialSheetHydrationDone) {
+          const hydrated = await hydrateRegisteredFromSharedSheetOnce(removedSet);
+          if (hydrated.items.length > 0) {
+            sendJson(res, { ok: true, count: hydrated.items.length, items: hydrated.items, restoredCount: hydrated.importedCount });
+            return;
           }
         }
 
@@ -4740,6 +4982,7 @@ if (require.main === module) {
     if (savedApiKey) {
       resolveWorkingGeminiModel(savedApiKey).catch(() => {});
     }
+    hydrateRegisteredFromSharedSheetOnce().catch(() => {});
   });
 }
 
