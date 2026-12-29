@@ -499,24 +499,38 @@ function getLeadPrimaryPhoto(r) {
   return String(r.photo || r.foto || '');
 }
 
+const SHEET_SEGMENT_LABELS = {
+  gastro: 'Gastro',
+  health: 'Zdravotnictví',
+  lifestyle: 'Lifestyle',
+  office: 'Kanceláře'
+};
+
+function formatSheetTypLabel(r) {
+  const rawTyp = String(r?.typ || '').trim();
+  const rawSeg = String(r?.segment || '').trim().toLowerCase();
+  if (/umělec|umelec|mural/i.test(rawTyp) || rawSeg === 'artist') {
+    return 'Umělec / muralista';
+  }
+  const segLabel = SHEET_SEGMENT_LABELS[rawSeg] || '';
+  if (segLabel && !rawTyp.toLowerCase().includes(segLabel.toLowerCase())) {
+    return `Podnik · ${segLabel}`;
+  }
+  return rawTyp || 'Podnik';
+}
+
 function buildExcelCsvBuffer(items) {
   const header = [
-    'Datum zaevidovani', 'Nazev', 'Stav', 'Poznamka', 'Typ', 'Segment', 'Mesto', 'Adresa', 'Zdroje',
-    'Skore (/10)', 'Kategorie', 'Umisteni', 'Interier', 'Exterier',
-    'E-maily', 'Telefony', 'Web', 'Instagram', 'Facebook', 'Firmy.cz',
-    'ICO', 'ARES firma', 'Pravni forma', 'Justice.cz', 'Google Maps', 'Foto',
-    'Predmet e-mailu', 'Navrh e-mailu', 'Otvirak hovoru / DM', 'Interni klic'
+    'Nazev', 'Mesto', 'Typ', 'E-mail', 'Telefon',
+    'Web', 'Instagram', 'Facebook', 'Stav', 'Poznamka'
   ].map(csvCell).join(';');
 
   const lines = [header];
   for (const r of items) {
     const statusLabel = CRM_STATUS_LABELS[normalizeCrmStatus(r.crmStatus)] || 'Nový';
     lines.push([
-      r.savedAt, r.name, statusLabel, r.crmNote || '', r.typ, r.segment, r.city, r.address, r.sources,
-      r.icp_score, r.fit_category, r.placement, r.interior_eval, r.exterior_eval,
-      r.emails, r.phones, r.website, r.instagram, r.facebook, r.firmyczUrl,
-      r.ico, r.aresCompany, r.legalForm, r.justiceUrl, r.googleMapsUrl, getLeadPrimaryPhoto(r),
-      r.emailSubject, r.emailBody, r.callOpener, r.key || normalizeLeadName(r.name)
+      r.name, r.city, formatSheetTypLabel(r), r.emails, r.phones,
+      r.website, r.instagram, r.facebook, statusLabel, r.crmNote || ''
     ].map(csvCell).join(';'));
   }
   return Buffer.from('\uFEFF' + lines.join('\r\n'), 'utf8');
@@ -628,36 +642,16 @@ function colIndexToLetters(idx) {
 }
 
 const XLSX_COLUMNS = [
-  { header: 'Datum zaevidování', width: 18, get: r => r.savedAt },
   { header: 'Název', width: 28, get: r => r.name },
-  { header: 'Stav', width: 14, get: r => CRM_STATUS_LABELS[normalizeCrmStatus(r.crmStatus)] || 'Nový' },
-  { header: 'Poznámka', width: 32, get: r => r.crmNote || '' },
-  { header: 'Typ', width: 18, get: r => r.typ },
-  { header: 'Segment', width: 14, get: r => r.segment },
   { header: 'Město', width: 16, get: r => r.city },
-  { header: 'Adresa', width: 28, get: r => r.address },
-  { header: 'Zdroje', width: 20, get: r => r.sources },
-  { header: 'Skóre (/10)', width: 12, numeric: true, get: r => r.icp_score },
-  { header: 'Kategorie', width: 18, get: r => r.fit_category },
-  { header: 'Umístění', width: 20, get: r => r.placement },
-  { header: 'Interiér', width: 34, get: r => r.interior_eval },
-  { header: 'Exteriér', width: 34, get: r => r.exterior_eval },
-  { header: 'E-maily', width: 28, get: r => r.emails },
-  { header: 'Telefony', width: 20, get: r => r.phones },
+  { header: 'Typ', width: 21, get: r => formatSheetTypLabel(r) },
+  { header: 'E-mail', width: 28, get: r => r.emails },
+  { header: 'Telefon', width: 19, get: r => r.phones },
   { header: 'Web', width: 30, get: r => r.website },
   { header: 'Instagram', width: 30, get: r => r.instagram },
   { header: 'Facebook', width: 30, get: r => r.facebook },
-  { header: 'Firmy.cz', width: 28, get: r => r.firmyczUrl },
-  { header: 'IČO', width: 12, get: r => r.ico },
-  { header: 'ARES firma', width: 28, get: r => r.aresCompany },
-  { header: 'Právní forma', width: 18, get: r => r.legalForm },
-  { header: 'Justice.cz', width: 28, get: r => r.justiceUrl },
-  { header: 'Google Maps', width: 30, get: r => r.googleMapsUrl },
-  { header: 'Foto', width: 34, get: r => getLeadPrimaryPhoto(r) },
-  { header: 'Předmět e-mailu', width: 32, get: r => r.emailSubject },
-  { header: 'Návrh e-mailu', width: 46, get: r => r.emailBody },
-  { header: 'Otvírák hovoru / DM', width: 38, get: r => r.callOpener },
-  { header: 'Interní klíč', width: 22, get: r => r.key || normalizeLeadName(r.name) }
+  { header: 'Stav', width: 15, get: r => CRM_STATUS_LABELS[normalizeCrmStatus(r.crmStatus)] || 'Nový' },
+  { header: 'Poznámka', width: 34, get: r => r.crmNote || '' }
 ];
 
 function buildRegisteredXlsxBuffer(items) {
@@ -1389,8 +1383,11 @@ const CSV_HEADER_KEY_MAP = {
   'umisteni': 'placement',
   'interier': 'interior_eval',
   'exterier': 'exterior_eval',
+  'e-mail': 'emails',
+  'email': 'emails',
   'e-maily': 'emails',
   'emaily': 'emails',
+  'telefon': 'phones',
   'telefony': 'phones',
   'web': 'website',
   'instagram': 'instagram',
@@ -1556,37 +1553,26 @@ const SHEET_NAME = 'Zaevidované leady';
 const SHARED_SECRET = ''; // Volitelné: musí se shodovat s SHEET_SYNC_SECRET na serveru
 
 const COLUMNS = [
-  { key: 'savedAt', label: 'Datum zaevidování' },
   { key: 'name', label: 'Název' },
-  { key: 'crmStatusLabel', label: 'Stav' },
-  { key: 'crmNote', label: 'Poznámka' },
-  { key: 'typ', label: 'Typ' },
-  { key: 'segment', label: 'Segment' },
   { key: 'city', label: 'Město' },
-  { key: 'address', label: 'Adresa' },
-  { key: 'sources', label: 'Zdroje' },
-  { key: 'icp_score', label: 'Skóre (/10)' },
-  { key: 'fit_category', label: 'Kategorie' },
-  { key: 'placement', label: 'Umístění' },
-  { key: 'interior_eval', label: 'Interiér' },
-  { key: 'exterior_eval', label: 'Exteriér' },
-  { key: 'emails', label: 'E-maily' },
-  { key: 'phones', label: 'Telefony' },
+  { key: 'typLabel', label: 'Typ' },
+  { key: 'emails', label: 'E-mail' },
+  { key: 'phones', label: 'Telefon' },
   { key: 'website', label: 'Web' },
   { key: 'instagram', label: 'Instagram' },
   { key: 'facebook', label: 'Facebook' },
-  { key: 'firmyczUrl', label: 'Firmy.cz' },
-  { key: 'ico', label: 'IČO' },
-  { key: 'aresCompany', label: 'ARES firma' },
-  { key: 'legalForm', label: 'Právní forma' },
-  { key: 'justiceUrl', label: 'Justice.cz' },
-  { key: 'googleMapsUrl', label: 'Google Maps' },
-  { key: 'photo', label: 'Foto' },
-  { key: 'emailSubject', label: 'Předmět e-mailu' },
-  { key: 'emailBody', label: 'Návrh e-mailu' },
-  { key: 'callOpener', label: 'Otvírák hovoru / DM' },
-  { key: 'key', label: 'Interní klíč' }
+  { key: 'crmStatusLabel', label: 'Stav' },
+  { key: 'crmNote', label: 'Poznámka' }
 ];
+
+function normKey_(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/\\b(spol\\.?\\s*s\\s*r\\.?\\s*o\\.?|s\\.?\\s*r\\.?\\s*o\\.?|sro|a\\.?\\s*s\\.?|v\\.?\\s*o\\.?\\s*s\\.?|k\\.?\\s*s\\.?|z\\.?\\s*s\\.?)\\b/gi, ' ')
+    .replace(/[^a-z0-9\\u00C0-\\u024F\\s]/gi, ' ')
+    .replace(/\\s+/g, ' ')
+    .trim();
+}
 
 function getOrCreateSheet_() {
   const ss = SPREADSHEET_ID ? SpreadsheetApp.openById(SPREADSHEET_ID) : SpreadsheetApp.getActiveSpreadsheet();
@@ -1606,9 +1592,15 @@ function getOrCreateSheet_() {
 
 function itemToRow_(item) {
   const rec = item || {};
-  const photo = (Array.isArray(rec.images) && rec.images[0]) ? rec.images[0] : (rec.photo || '');
+  const segMap = { gastro: 'Gastro', health: 'Zdravotnictví', lifestyle: 'Lifestyle', office: 'Kanceláře' };
   return COLUMNS.map(function(c) {
-    if (c.key === 'photo') return String(photo || '');
+    if (c.key === 'typLabel') {
+      const rawTyp = String(rec.typ || '').trim();
+      const seg = String(rec.segment || '').toLowerCase();
+      if (rawTyp.toLowerCase().indexOf('umělec') >= 0 || seg === 'artist') return 'Umělec / muralista';
+      const sl = segMap[seg] || '';
+      return sl && rawTyp.toLowerCase().indexOf(sl.toLowerCase()) < 0 ? ('Podnik · ' + sl) : (rawTyp || 'Podnik');
+    }
     if (c.key === 'crmStatusLabel') {
       const m = { new: 'Nový', contacted: 'Osloveno', replied: 'Odpověděl', meeting: 'Schůzka', closed: 'Uzavřeno' };
       return m[rec.crmStatus] || rec.crmStatus || 'Nový';
@@ -1623,9 +1615,8 @@ function rowToItem_(row) {
   for (let i = 0; i < COLUMNS.length; i++) {
     const k = COLUMNS[i].key;
     const v = row[i];
-    if (k === 'photo') {
-      obj.images = v ? [String(v)] : [];
-      obj.photo = String(v || '');
+    if (k === 'typLabel') {
+      obj.typ = v == null ? '' : String(v);
     } else if (k === 'crmStatusLabel') {
       const sv = String(v || '').toLowerCase();
       if (sv.indexOf('oslo') >= 0) obj.crmStatus = 'contacted';
@@ -1633,12 +1624,11 @@ function rowToItem_(row) {
       else if (sv.indexOf('schůz') >= 0 || sv.indexOf('schuz') >= 0) obj.crmStatus = 'meeting';
       else if (sv.indexOf('uzav') >= 0) obj.crmStatus = 'closed';
       else obj.crmStatus = 'new';
-    } else if (k === 'icp_score') {
-      obj[k] = Number(v) || 0;
     } else {
       obj[k] = v == null ? '' : String(v);
     }
   }
+  obj.key = normKey_(obj.name);
   return obj;
 }
 
@@ -1662,7 +1652,7 @@ function doGet(e) {
     if (lastRow > 1) {
       const vals = sh.getRange(2, 1, lastRow - 1, COLUMNS.length).getValues();
       for (let i = 0; i < vals.length; i++) {
-        if (!vals[i][1]) continue;
+        if (!vals[i][0]) continue;
         items.push(rowToItem_(vals[i]));
       }
     }
@@ -1696,15 +1686,14 @@ function doPost(e) {
 
     if (action === 'upsert' && body.item) {
       const newRow = itemToRow_(body.item);
-      const targetKey = String(body.item.key || '').trim().toLowerCase();
+      const targetKey = normKey_(body.item.key || body.item.name);
       const targetName = String(body.item.name || '').trim().toLowerCase();
       const lastRow = sh.getLastRow();
       if (lastRow > 1) {
         const vals = sh.getRange(2, 1, lastRow - 1, COLUMNS.length).getValues();
-        const keyCol = COLUMNS.length - 1;
         for (let i = 0; i < vals.length; i++) {
-          const rk = String(vals[i][keyCol] || '').trim().toLowerCase();
-          const rn = String(vals[i][1] || '').trim().toLowerCase();
+          const rn = String(vals[i][0] || '').trim().toLowerCase();
+          const rk = normKey_(vals[i][0]);
           if ((targetKey && rk === targetKey) || (targetName && rn === targetName)) {
             sh.getRange(i + 2, 1, 1, COLUMNS.length).setValues([newRow]);
             return jsonOut_({ ok: true, action: 'upsert', updatedRow: i + 2 });
@@ -1717,16 +1706,15 @@ function doPost(e) {
     }
 
     if (action === 'delete') {
-      const targetKey = String(body.key || '').trim().toLowerCase();
+      const targetKey = normKey_(body.key || body.name);
       const targetName = String(body.name || '').trim().toLowerCase();
       const lastRow = sh.getLastRow();
       let deleted = 0;
       if (lastRow > 1) {
         const vals = sh.getRange(2, 1, lastRow - 1, COLUMNS.length).getValues();
-        const keyCol = COLUMNS.length - 1;
         for (let i = vals.length - 1; i >= 0; i--) {
-          const rk = String(vals[i][keyCol] || '').trim().toLowerCase();
-          const rn = String(vals[i][1] || '').trim().toLowerCase();
+          const rn = String(vals[i][0] || '').trim().toLowerCase();
+          const rk = normKey_(vals[i][0]);
           if ((targetKey && rk === targetKey) || (targetName && rn === targetName)) {
             sh.deleteRow(i + 2);
             deleted++;
@@ -4412,6 +4400,18 @@ function buildRegisteredRecordFromInput(rawRec, fallbackSavedAt) {
   const dk = rawRec.domainKey || getDomainKey(web);
   const sk = rawRec.socialKey || getSocialKey(ig, fb);
 
+  const rawTypStr = String(rawRec.typ || '').trim();
+  const isArtistTyp = /umělec|umelec|mural|artist/i.test(rawTypStr);
+  let parsedSeg = String(rawRec.segment || '').trim().toLowerCase();
+  if (!parsedSeg && rawTypStr) {
+    if (isArtistTyp) parsedSeg = 'artist';
+    else if (/gastro/i.test(rawTypStr)) parsedSeg = 'gastro';
+    else if (/zdrav|health|klinik/i.test(rawTypStr)) parsedSeg = 'health';
+    else if (/lifestyle|fitness|tattoo/i.test(rawTypStr)) parsedSeg = 'lifestyle';
+    else if (/kancel|office|firm/i.test(rawTypStr)) parsedSeg = 'office';
+  }
+  const cleanTyp = isArtistTyp ? 'Umělec / muralista' : 'Podnik';
+
   return {
     key: nk,
     domainKey: dk,
@@ -4420,8 +4420,8 @@ function buildRegisteredRecordFromInput(rawRec, fallbackSavedAt) {
     name: nm,
     crmStatus: normalizeCrmStatus(rawRec.crmStatus || rawRec.stav),
     crmNote: String(rawRec.crmNote ?? rawRec.poznamka ?? '').trim().slice(0, 500),
-    typ: String(rawRec.typ || 'Podnik'),
-    segment: String(rawRec.segment || ''),
+    typ: cleanTyp,
+    segment: parsedSeg,
     city: String(rawRec.city || ''),
     address: String(rawRec.address || ''),
     sources: Array.isArray(rawRec.sources) ? rawRec.sources.join(', ') : String(rawRec.sources || ''),

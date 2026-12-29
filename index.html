@@ -2213,7 +2213,7 @@
       width: 100%;
       border-collapse: collapse;
       font-size: 0.82rem;
-      min-width: 940px;
+      min-width: 780px;
     }
 
     table.sheet th,
@@ -3944,7 +3944,7 @@
         selector: '#headerOpenSheetLink',
         altSelector: '#headerSyncBtn',
         title: '5. Sdílená Google tabulka, Mini CRM & Excel (.xlsx)',
-        desc: 'Tlačítko <strong>📊 Sdílená tabulka ↗</strong> otevře společný Google Sheet pro všechny uživatele aplikace (s živým KPI přehledem a 30 sloupci). V záložce <strong>Zaevidované</strong> můžeš měnit CRM stavy (Nový → Osloveno → Schůzka), psát poznámky a stahovat <strong>Excel (.xlsx)</strong>.'
+        desc: 'Tlačítko <strong>📊 Sdílená tabulka ↗</strong> otevře společný přehledný Google Sheet pro všechny uživatele s kontakty, weby a sociálními sítěmi. V záložce <strong>Zaevidované</strong> můžeš měnit CRM stavy (Nový → Osloveno → Schůzka), psát poznámky a stahovat <strong>Excel (.xlsx)</strong>.'
       }
     ];
 
@@ -5186,43 +5186,44 @@
           return;
         }
 
-        const rowsHtml = regList.map((r, regIdx) => {
+        const rowsHtml = regList.map((r) => {
           const webUrl = ensureHttpUrl(r.website);
           const igUrl = ensureHttpUrl(r.instagram);
           const fbUrl = ensureHttpUrl(r.facebook);
-          const justUrl = ensureHttpUrl(r.justiceUrl);
           const curStatus = CRM_STATUS_MAP[r.crmStatus] ? r.crmStatus : 'new';
           const statusOptions = CRM_STATUSES.map(st =>
             `<option value="${st.key}" ${st.key === curStatus ? 'selected' : ''}>${esc(st.label)}</option>`
           ).join('');
-          const regImgs = Array.isArray(r.images) ? r.images.map(ensureHttpUrl).filter(Boolean) : [];
-          const regThumbHtml = regImgs.length
-            ? `<button type="button" class="reg-thumb" data-action="reg-lightbox" data-reg-idx="${regIdx}" aria-label="Zvětšit fotku ${esc(r.name)}">
-                 <img src="${esc(imgProxyUrl(regImgs[0], r.website || ''))}" alt="${esc(r.name)}" loading="lazy" />
-               </button>`
+          const segLabel = r.segment && SEGMENT_LABELS[r.segment] ? ` · ${SEGMENT_LABELS[r.segment]}` : '';
+          const typDisplay = /umělec|umelec|mural/i.test(r.typ || '') ? 'Umělec / muralista' : `${r.typ || 'Podnik'}${segLabel}`;
+          const firstEmail = String(r.emails || '').split(',')[0].trim();
+          const firstPhone = String(r.phones || '').split(',')[0].trim();
+          const cleanTel = firstPhone.replace(/[^\d+]/g, '');
+          const contactsCell = (r.emails || r.phones)
+            ? `${firstEmail ? `<div><a href="mailto:${esc(firstEmail)}">✉️ ${esc(r.emails)}</a></div>` : ''}${firstPhone ? `<div style="margin-top:2px;"><a href="tel:${esc(cleanTel)}" style="color:var(--text-secondary);">📞 ${esc(r.phones)}</a></div>` : ''}`
             : '<span style="color:var(--muted);">—</span>';
-          const s = Number(r.icp_score) || 0;
-          const sClass = s >= 8 ? 't-high' : (s >= 6 ? 't-mid' : 't-low');
+          const webCell = webUrl
+            ? `<a href="${esc(webUrl)}" target="_blank" rel="noopener noreferrer">🌐 ${esc(shortUrlLabel(webUrl, 'Web'))}</a>`
+            : '<span style="color:var(--muted);">—</span>';
+          const socialsParts = [];
+          if (igUrl) socialsParts.push(`<a href="${esc(igUrl)}" target="_blank" rel="noopener noreferrer">📸 ${esc(shortUrlLabel(igUrl, 'Instagram'))}</a>`);
+          if (fbUrl) socialsParts.push(`<a href="${esc(fbUrl)}" target="_blank" rel="noopener noreferrer">📘 ${esc(shortUrlLabel(fbUrl, 'Facebook'))}</a>`);
+          const socialsCell = socialsParts.length
+            ? `<div style="display:flex; flex-direction:column; gap:3px;">${socialsParts.join('')}</div>`
+            : '<span style="color:var(--muted);">—</span>';
+
           return `
             <tr>
-              <td style="white-space:nowrap; color:var(--muted);">${esc(r.savedAt)}</td>
-              <td style="width:68px;">${regThumbHtml}</td>
-              <td><strong>${esc(r.name)}</strong><br/><span style="color:var(--muted); font-size:0.76rem;">${esc(r.typ)} · ${esc(r.city)}</span></td>
+              <td><strong>${esc(r.name)}</strong><br/><span style="color:var(--muted); font-size:0.76rem;">${esc(r.city || '—')} · ${esc(typDisplay)}</span></td>
+              <td>${contactsCell}</td>
+              <td>${webCell}</td>
+              <td>${socialsCell}</td>
               <td>
                 <select class="crm-status-select st-${curStatus}" data-action="crm-status" data-key="${esc(r.key)}" aria-label="CRM stav pro ${esc(r.name)}">${statusOptions}</select>
               </td>
               <td>
                 <input type="text" class="crm-note-input" data-action="crm-note" data-key="${esc(r.key)}" value="${esc(r.crmNote || '')}" placeholder="Přidat poznámku…" maxlength="500" aria-label="Poznámka pro ${esc(r.name)}" />
               </td>
-              <td><span class="tag ${sClass}">${esc(r.icp_score)}/10</span><br/><span style="color:var(--muted); font-size:0.75rem;">${esc(r.placement)}</span></td>
-              <td>${r.emails ? `<div>${esc(r.emails)}</div>` : ''}${r.phones ? `<div style="color:var(--muted)">${esc(r.phones)}</div>` : ''}</td>
-              <td>
-                ${webUrl ? `<a href="${esc(webUrl)}" target="_blank" rel="noopener noreferrer">Web</a> ` : ''}
-                ${igUrl ? `<a href="${esc(igUrl)}" target="_blank" rel="noopener noreferrer">IG</a> ` : ''}
-                ${fbUrl ? `<a href="${esc(fbUrl)}" target="_blank" rel="noopener noreferrer">FB</a> ` : ''}
-                ${justUrl ? `<a href="${esc(justUrl)}" target="_blank" rel="noopener noreferrer">Justice</a>` : ''}
-              </td>
-              <td>${r.ico ? `IČO ${esc(r.ico)}<br/><span style="color:var(--muted); font-size:0.75rem;">${esc(r.aresCompany)}</span>` : '—'}</td>
               <td><button type="button" class="btn btn-ghost" data-action="remove-reg" data-key="${esc(r.key)}">Odebrat</button></td>
             </tr>`;
         }).join('');
@@ -5232,8 +5233,7 @@
             <table class="sheet">
               <thead>
                 <tr>
-                  <th>Datum</th><th>Foto</th><th>Název</th><th>Stav</th><th>Poznámka</th><th>Skóre</th>
-                  <th>Kontakty</th><th>Odkazy</th><th>ARES</th><th>Akce</th>
+                  <th>Název &amp; město</th><th>E-mail &amp; Telefon</th><th>Web</th><th>Sociální sítě</th><th>Stav</th><th>Poznámka</th><th>Akce</th>
                 </tr>
               </thead>
               <tbody>${rowsHtml}</tbody>
@@ -5589,13 +5589,14 @@
         showToast('Zaevidované leady jsou zatím prázdné.', 'warn');
         return;
       }
-      const cols = ['Datum','Nazev','Stav','Poznamka','Typ','Segment','Mesto','Zdroje','Skore','Umisteni','Interier','Exterier','Emaily','Telefony','Web','Instagram','Facebook','ICO','ARES_Firma','Justice_URL','Google_Maps','Predmet_Emailu','Cold_Email','Telefonat_DM'];
+      const cols = ['Název','Město','Typ','E-mail','Telefon','Web','Instagram','Facebook','Stav','Poznámka'];
       const rows = [cols.join('\t')];
       for (const r of registeredItems) {
+        const segLabel = r.segment && SEGMENT_LABELS[r.segment] ? ` · ${SEGMENT_LABELS[r.segment]}` : '';
+        const typDisplay = /umělec|umelec|mural/i.test(r.typ || '') ? 'Umělec / muralista' : `${r.typ || 'Podnik'}${segLabel}`;
         const vals = [
-          r.savedAt, r.name, CRM_STATUS_MAP[r.crmStatus || 'new'] || 'Nový', r.crmNote || '', r.typ, r.segment, r.city, r.sources, r.icp_score, r.placement,
-          r.interior_eval, r.exterior_eval, r.emails, r.phones, r.website, r.instagram, r.facebook,
-          r.ico, r.aresCompany, r.justiceUrl, r.googleMapsUrl, r.emailSubject, r.emailBody, r.callOpener
+          r.name, r.city, typDisplay, r.emails, r.phones,
+          r.website, r.instagram, r.facebook, CRM_STATUS_MAP[r.crmStatus || 'new'] || 'Nový', r.crmNote || ''
         ].map(v => String(v || '').replace(/[\t\r\n]+/g, ' '));
         rows.push(vals.join('\t'));
       }
